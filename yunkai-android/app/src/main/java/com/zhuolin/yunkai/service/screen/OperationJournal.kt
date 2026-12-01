@@ -23,7 +23,11 @@ internal class MemoryOperationJournal : OperationJournal {
 }
 
 private fun syncDirectory(dir: File) {
-    FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+    try {
+        FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+    } catch (e: java.nio.file.AccessDeniedException) {
+        if (!System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)) throw e
+    }
 }
 
 /** Stores only plan id, step number, package and action type, never input or page content. */

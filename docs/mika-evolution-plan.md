@@ -81,6 +81,13 @@ flowchart LR
 3. [SecretCipher.kt](../yunkai-android/app/src/main/java/com/zhuolin/yunkai/store/SecretCipher.kt) + [ConfigStore.kt](../yunkai-android/app/src/main/java/com/zhuolin/yunkai/store/ConfigStore.kt) 已落地 `AndroidKeyStore` AES-GCM 加密存储与旧明文自动迁移，[SettingsViewModel.kt](../yunkai-android/app/src/main/java/com/zhuolin/yunkai/ui/settings/SettingsViewModel.kt) 已保住 `longModel`。
 4. `waitForTarget` 状态回正、`evaluateSensitiveAction` 遮挡防护与 `PlanCard` 失败快照保留已完成（[WritePlanExecutor.kt](../yunkai-android/app/src/main/java/com/zhuolin/yunkai/service/screen/WritePlanExecutor.kt)、[PlanCard.kt](../yunkai-android/app/src/main/java/com/zhuolin/yunkai/ui/chat/PlanCard.kt)）。
 
+### Phase 0.5 模拟器端测补验已收口（2026-12-01，Android 15 / API 35 `pixel_test`）
+1. `ConfigStore` + `SecretCipher`：`apiKey` / `searchApiKey` 落盘为 `enc:v1:` AES-GCM 密文且无明文残留；注入旧版明文 `.preferences_pb` 后首次 `load()` 自动迁移加密（`run-as` 复读零明文）。
+2. `WritePlanExecutor` + `PlanCard`：暂停恢复（`SendConfirmPaused` → `WaitingForTarget` → `Done`）、切页（Chat → Settings → Chat）保留失败红 `✗`、强杀重启读取 `screen-operation.pending` 锁入 `Unknown` 且零自动重放（核实解除后清理）。
+3. `@狗头军师`：真连 DeepSeek 对话正常触发 `core_memory_append` 写入 `human` 块，Room 与记忆管理页确认 `persona` 初始保持 `43/600`。
+4. `FlashActivity` 遮挡防护：新增 `evaluateSensitiveAction(..., panelOccluding = FlashActivity.panelForeground)` 纵深校验与单测；悬浮球拉起 `FlashActivity` 遮挡下实测严格 `fail-closed` 触发 `SensitivePaused`。
+5. 补齐 Windows 主机 JVM `OperationJournal.syncDirectory` NTFS 兼容性与 `OpenApp` 250ms 轮询等待（最长 3.5s）；`testDebugUnitTest --rerun-tasks` 全量 `291/291` 绿与 `assembleDebug` 通过。
+
 ### 仍留待后续阶段处理的小项
 - `ClickIndicator` 未使用父窗体状态栏偏移修正（HyperOS 约 `~145px` 偏移，留待真机终验实测校准）；
 - 文档附件提取文本进入对话时未包裹 `UNTRUSTED_TOOL_PREFIX`（可顺手在 Phase 1 补齐）；

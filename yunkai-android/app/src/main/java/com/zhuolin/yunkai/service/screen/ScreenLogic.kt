@@ -139,6 +139,7 @@ internal fun evaluateSensitiveAction(
     foreground: Pair<String, List<ScreenNode>>?,
     panelTargetPkg: String?,
     userBlacklist: Set<String>,
+    panelOccluding: Boolean = false,
 ): String? {
     if (action is WriteAction.Input && ScreenGuard.hasSensitive(action.text)) {
         return "待输入文本命中敏感词"
@@ -151,7 +152,13 @@ internal fun evaluateSensitiveAction(
         if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
             return "当前应用在隐私黑名单"
         }
-        if (foreground?.first == selfPkg) return null
+        if (panelOccluding || foreground?.first == selfPkg) return null
+    }
+    if (panelOccluding) {
+        if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
+            return "当前应用在隐私黑名单"
+        }
+        return "当前页面被云开窗口遮挡，无法核验目标页面是否敏感"
     }
     if (foreground == null) return "读不到当前页面，保守视为敏感"
     val fgPkg = foreground.first

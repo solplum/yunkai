@@ -55,6 +55,7 @@ class YunkaiApp : Application() {
                     foreground = svc.readForeground(),
                     panelTargetPkg = svc.panelTargetPkg(),
                     userBlacklist = configStore.getUserBlacklist(),
+                    panelOccluding = com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground,
                 )
             },
             executor = exec@{ action ->
@@ -85,9 +86,15 @@ class YunkaiApp : Application() {
                                 if (intent != null) {
                                     intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                     startActivity(intent)
-                                    kotlinx.coroutines.delay(1500)
-                                    if (svc.activeActionPackage() == action.pkg) ActionOutcome.COMPLETED
-                                    else ActionOutcome.UNKNOWN
+                                    var matched = false
+                                    for (attempt in 0 until 14) {
+                                        kotlinx.coroutines.delay(250)
+                                        if (svc.activeActionPackage() == action.pkg) {
+                                            matched = true
+                                            break
+                                        }
+                                    }
+                                    if (matched) ActionOutcome.COMPLETED else ActionOutcome.UNKNOWN
                                 } else ActionOutcome.NOT_STARTED
                             }
                         }

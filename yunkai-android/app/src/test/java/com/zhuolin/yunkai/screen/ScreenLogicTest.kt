@@ -176,4 +176,22 @@ class ScreenLogicTest {
         assertEquals(null, evaluateSensitiveAction(tap, self, cleanPage, null, emptySet()))
         assertTrue(evaluateSensitiveAction(WriteAction.Input("转账密码123"), self, cleanPage, null, emptySet())!!.contains("待输入文本"))
     }
+
+    @Test fun sens_panelOccludingFailsClosedEvenWhenUnderlyingAppWindowReturned() {
+        val self = "com.zhuolin.yunkai"
+        val cleanUnderlying = "com.android.settings" to listOf(ScreenNode("Settings", "TextView", 50, 50, false, false))
+        val tap = WriteAction.Tap(100, 200)
+        assertTrue(
+            evaluateSensitiveAction(tap, self, cleanUnderlying, "com.android.settings", emptySet(), panelOccluding = true)!!
+                .contains("遮挡"),
+        )
+        assertTrue(
+            evaluateSensitiveAction(tap, self, cleanUnderlying, "com.eg.android.AlipayGphone", emptySet(), panelOccluding = true)!!
+                .contains("黑名单"),
+        )
+        assertEquals(
+            null,
+            evaluateSensitiveAction(WriteAction.OpenApp("com.android.settings"), self, cleanUnderlying, "com.android.settings", emptySet(), panelOccluding = true),
+        )
+    }
 }
