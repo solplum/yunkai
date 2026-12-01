@@ -1,5 +1,6 @@
 package com.zhuolin.yunkai.screen
 
+import com.zhuolin.yunkai.service.screen.ActionOutcome
 import com.zhuolin.yunkai.service.screen.ConfirmMode
 import com.zhuolin.yunkai.service.screen.PlanEvent
 import com.zhuolin.yunkai.service.screen.WriteAction
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -29,7 +31,9 @@ class WritePlanExecutorTest {
         exec: suspend (WriteAction) -> Boolean = { true },
     ): WritePlanExecutor {
         // retryDelayMs=0：backgroundScope 的 delay 不被虚拟时间推进（版本实测），测试直接消掉间隔
-        val e = WritePlanExecutor(backgroundScope, sensitive, exec, retryDelayMs = 0L)
+        val e = WritePlanExecutor(backgroundScope, sensitive,
+            { if (exec(it)) ActionOutcome.COMPLETED else ActionOutcome.NOT_STARTED }, retryDelayMs = 0L,
+            targetReady = { true })
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { e.events.collect { events += it } }
         return e
     }
@@ -104,6 +108,89 @@ class WritePlanExecutorTest {
         assertEquals(WritePlanExecutor.PlanState.Stopped(1), ex.state.value)
         assertEquals(PlanEvent.Stopped("p1", 1), events.last())   // 用户取消：无 reason
         assertEquals(1, events.filterIsInstance<PlanEvent.StepEcho>().size)
+    }
+
+    @Test fun cancel_duringLastStep_reportsStoppedAfterStepFinishes() = runTest {
+        val events = mutableListOf<PlanEvent>()
+        val release = CompletableDeferred<Unit>()
+        val ex = executor(events, exec = { release.await(); true })
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false)
+        drain()
+        ex.cancel("p1")
+        release.complete(Unit)
+        drain()
+        assertEquals(WritePlanExecutor.PlanState.Stopped(1), ex.state.value)
+        assertEquals(PlanEvent.Stopped("p1", 1), events.last())
+        assertTrue(events.none { it is PlanEvent.Done })
+    }
+
+    @Test fun cancel_duringSensitiveCheck_doesNotExecuteStep() = runTest {
+        val events = mutableListOf<PlanEvent>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val ex = executor(events, sensitive = { release.await(); null }, exec = { calls++; true })
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false)
+        drain()
+        ex.cancel("p1")
+        release.complete(Unit)
+        drain()
+        assertEquals(0, calls)
+        assertEquals(WritePlanExecutor.PlanState.Stopped(0), ex.state.value)
+        assertEquals(PlanEvent.Stopped("p1", 0), events.last())
+    }
+
+    @Test fun cancel_duringRetryDelay_doesNotExecuteAgain() = runTest {
+        var calls = 0
+        val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; ActionOutcome.NOT_STARTED }, retryDelayMs = 1_000L)
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false)
+        runCurrent()
+        assertEquals(1, calls)
+        ex.cancel("p1")
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(1, calls)
+        assertEquals(WritePlanExecutor.PlanState.Stopped(0), ex.state.value)
+    }
+
+    @Test fun cancelledRound_stopsAfterCurrentStep_andCannotCancelNewPlan() = runTest {
+        val events = mutableListOf<PlanEvent>()
+        val releaseOld = CompletableDeferred<Unit>()
+        val releaseNew = CompletableDeferred<Unit>()
+        val done = mutableListOf<WriteAction>()
+        var generation = 1
+        val oldAction = WriteAction.Tap(1, 2)
+        val newAction = WriteAction.Tap(3, 4)
+        val ex = executor(events, exec = {
+            if (it == oldAction) releaseOld.await() else if (it == newAction) releaseNew.await()
+            done += it
+            true
+        })
+        ex.submit("old", listOf(oldAction, WriteAction.Back), listOf("点", "返回"), false,
+            isRoundCancelled = { generation != 1 })
+        drain()
+        generation = 2
+        releaseOld.complete(Unit)
+        drain()
+        assertEquals(listOf(oldAction), done)
+        assertEquals(WritePlanExecutor.PlanState.Stopped(1), ex.state.value)
+
+        ex.submit("new", listOf(newAction), listOf("点"), false,
+            isRoundCancelled = { generation != 2 })
+        drain()
+        ex.cancel("old")
+        releaseNew.complete(Unit)
+        drain()
+        assertEquals(WritePlanExecutor.PlanState.Done(1), ex.state.value)
+        assertEquals(listOf(oldAction, newAction), done)
+    }
+
+    @Test fun roundCancelledBeforeExecution_neverStartsAction() = runTest {
+        var calls = 0
+        val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; ActionOutcome.COMPLETED }, retryDelayMs = 0L)
+        ex.submit("p1", listOf(WriteAction.Back), listOf("返回"), false, isRoundCancelled = { true })
+        runCurrent()
+        assertEquals(0, calls)
+        assertEquals(WritePlanExecutor.PlanState.Stopped(0), ex.state.value)
     }
 
     @Test fun cancel_immediatelyAfterSubmit_goesStopped() = runTest {
@@ -246,6 +333,35 @@ class WritePlanExecutorTest {
         assertEquals(2, markerCalls)                               // 第 2 次尝试成功
     }
 
+    @Test fun unsupportedInputStopsWithoutClipboardFallback() = runTest {
+        var calls = 0
+        val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; ActionOutcome.INPUT_UNAVAILABLE }, retryDelayMs = 0L)
+        ex.submit("p1", listOf(WriteAction.Input("secret"), WriteAction.Back), listOf("输入", "返回"), false)
+        runCurrent()
+        val state = ex.state.value as WritePlanExecutor.PlanState.Stopped
+        assertEquals(1, calls)
+        assertTrue(state.reason.contains("手动输入"))
+        assertFalse(state.reason.contains("secret"))
+    }
+
+    @Test fun unknownStepIsNotRetriedOrFollowedAndRequiresUserReview() = runTest {
+        var calls = 0
+        val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; ActionOutcome.UNKNOWN }, retryDelayMs = 0L)
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2), WriteAction.Back), listOf("点", "返回"), false)
+        runCurrent()
+        val state = ex.state.value
+        assertTrue(state is WritePlanExecutor.PlanState.Unknown)
+        assertEquals(1, calls)
+        assertFalse(ex.submit("p2", listOf(WriteAction.Home), listOf("回桌面"), false))
+        ex.acknowledgeUnknown("wrong")
+        runCurrent()
+        assertTrue(ex.state.value is WritePlanExecutor.PlanState.Unknown)
+        ex.acknowledgeUnknown("p1")
+        runCurrent()
+        assertTrue(ex.state.value is WritePlanExecutor.PlanState.Stopped)
+        assertTrue(ex.submit("p2", listOf(WriteAction.Home), listOf("回桌面"), false))
+    }
+
     @Test fun duplicateSubmit_rejected() = runTest {
         val events = mutableListOf<PlanEvent>()
         val release = CompletableDeferred<Unit>()
@@ -258,5 +374,49 @@ class WritePlanExecutorTest {
         release.complete(Unit)
         drain()
         assertEquals(WritePlanExecutor.PlanState.Done(1), ex.state.value)
+    }
+
+    @Test fun waitForTarget_restoresExecutingAndTracksResumedFromPause() = runTest {
+        val events = mutableListOf<PlanEvent>()
+        var ready = false
+        lateinit var ex: WritePlanExecutor
+        val observedStates = mutableListOf<WritePlanExecutor.PlanState?>()
+        val observedResumed = mutableListOf<Boolean>()
+        ex = WritePlanExecutor(
+            scope = backgroundScope,
+            sensitiveChecker = { if (it is WriteAction.OpenApp) "需确认" else null },
+            executor = { a ->
+                observedStates += ex.state.value
+                observedResumed += ex.resumedFromPause
+                ActionOutcome.COMPLETED
+            },
+            retryDelayMs = 0L,
+            targetReady = { ready },
+            targetPollMs = 1L,
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { ex.events.collect { events += it } }
+        ex.submit("p1", listOf(WriteAction.OpenApp("com.demo"), WriteAction.Back), listOf("打开", "返回"), false)
+        runCurrent()
+        assertEquals("需确认", ex.lastPauseReason)
+        ex.approve("p1")
+        runCurrent()
+        assertEquals("", ex.lastPauseReason)
+        assertTrue(ex.state.value is WritePlanExecutor.PlanState.WaitingForTarget)
+        ready = true
+        advanceTimeBy(50L)
+        drain()
+        assertEquals(WritePlanExecutor.PlanState.Done(2), ex.state.value)
+        assertEquals(listOf(WritePlanExecutor.PlanState.Executing(0), WritePlanExecutor.PlanState.Executing(1)), observedStates)
+        assertEquals(listOf(true, false), observedResumed)
+    }
+
+    @Test fun failedStepsSnapshot_persistsWithoutEventSubscription() = runTest {
+        val ex = WritePlanExecutor(backgroundScope, { null }, { a ->
+            if (a is WriteAction.Tap) ActionOutcome.INPUT_UNAVAILABLE else ActionOutcome.COMPLETED
+        }, retryDelayMs = 0L)
+        ex.submit("p1", listOf(WriteAction.Back, WriteAction.Tap(1, 2)), listOf("返回", "点"), false)
+        runCurrent()
+        assertTrue(ex.state.value is WritePlanExecutor.PlanState.Stopped)
+        assertEquals(setOf(1), ex.failedSteps)
     }
 }

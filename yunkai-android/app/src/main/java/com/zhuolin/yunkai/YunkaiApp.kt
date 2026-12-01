@@ -10,7 +10,11 @@ import com.zhuolin.yunkai.store.ConversationRepo
 import com.zhuolin.yunkai.store.MessageRepo
 import com.zhuolin.yunkai.store.SkillRepo
 import com.zhuolin.yunkai.store.YunkaiDb
-import com.zhuolin.yunkai.service.screen.longPressPasteInput
+import com.zhuolin.yunkai.service.screen.ActionOutcome
+import com.zhuolin.yunkai.service.screen.TargetForeground
+import com.zhuolin.yunkai.service.screen.TargetLaunch
+import com.zhuolin.yunkai.service.screen.chooseTargetLaunch
+import com.zhuolin.yunkai.service.screen.checkTargetForeground
 import com.zhuolin.yunkai.ui.chat.ChatViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,31 +40,29 @@ class YunkaiApp : Application() {
     val writePlanExecutor: com.zhuolin.yunkai.service.screen.WritePlanExecutor by lazy {
         com.zhuolin.yunkai.service.screen.WritePlanExecutor(
             scope = appScope,
+            journal = com.zhuolin.yunkai.service.screen.FileOperationJournal(
+                File(filesDir, "screen-operation.pending")),
+            targetReady = { target ->
+                target.isNotBlank() && com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
+                    ?.activeActionPackage() == target
+            },
             sensitiveChecker = sens@{ action ->
                 val svc = com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
                     ?: return@sens "读不到当前页面（无障碍未开启），保守视为敏感"
-                val cur = svc.readForeground()
-                    ?: return@sens "读不到当前页面，保守视为敏感"
-                if (com.zhuolin.yunkai.service.screen.ScreenBlacklist.isBlocked(
-                        cur.first, configStore.getUserBlacklist())) {
-                    return@sens "当前应用在隐私黑名单"
-                }
-                val hit = cur.second.firstOrNull {
-                    it.isPassword || com.zhuolin.yunkai.service.screen.ScreenGuard.hasSensitive(it.text)
-                }
-                if (hit != null) {
-                    return@sens "当前页面命中敏感内容（${if (hit.isPassword) "密码框" else "敏感词"}）"
-                }
-                // 安全审计（run-1 F-3）：外发文本本身也要过敏感词——页面干净不代表要注入的文本干净
-                if (action is com.zhuolin.yunkai.service.screen.WriteAction.Input &&
-                    com.zhuolin.yunkai.service.screen.ScreenGuard.hasSensitive(action.text)) {
-                    return@sens "待输入文本命中敏感词"
-                }
-                null
+                com.zhuolin.yunkai.service.screen.evaluateSensitiveAction(
+                    action = action,
+                    selfPkg = packageName,
+                    foreground = svc.readForeground(),
+                    panelTargetPkg = svc.panelTargetPkg(),
+                    userBlacklist = configStore.getUserBlacklist(),
+                )
             },
             executor = exec@{ action ->
                 val svc = com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
-                    ?: return@exec false
+                    ?: return@exec ActionOutcome.TARGET_UNAVAILABLE
+                if (checkTargetForeground(action, writePlanExecutor.lastTargetPkg, svc.activeActionPackage()) != TargetForeground.MATCH) {
+                    return@exec ActionOutcome.TARGET_UNAVAILABLE
+                }
                 when (action) {
                     // M2c-T12：执行前在动作坐标画一次指示圈（Swipe 用终点），让用户看清 agent 要点哪。
                     // 传入无障碍服务 context：TYPE_ACCESSIBILITY_OVERLAY 窗口需属无障碍会话，app context 会被 WMS 拒。
@@ -72,21 +74,29 @@ class YunkaiApp : Application() {
                         com.zhuolin.yunkai.service.screen.ClickIndicator.show(svc, action.x2, action.y2)
                         svc.performSwipe(action.x1.toFloat(), action.y1.toFloat(), action.x2.toFloat(), action.y2.toFloat(), action.durMs)
                     }
-                    is com.zhuolin.yunkai.service.screen.WriteAction.Input -> svc.setTextFocused(action.text) ||
-                        // 自绘输入框降级末级：长按聚焦点呼出粘贴菜单+视觉定位「粘贴」（微信搜索页实测）
-                        svc.longPressPasteInput(this, action.text)
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Input -> svc.setTextFocused(action.text)
                     is com.zhuolin.yunkai.service.screen.WriteAction.OpenApp -> {
-                        val intent = packageManager.getLaunchIntentForPackage(action.pkg)
-                        if (intent != null) {
-                            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(intent)
-                            kotlinx.coroutines.delay(1500)   // 等目标 app 前台稳定
-                            true
-                        } else false
+                        val afterConfirmation = writePlanExecutor.resumedFromPause
+                        when (chooseTargetLaunch(action.pkg, svc.activeActionPackage(), afterConfirmation)) {
+                            TargetLaunch.REUSE -> ActionOutcome.COMPLETED
+                            TargetLaunch.STOP -> ActionOutcome.TARGET_UNAVAILABLE
+                            TargetLaunch.LAUNCH -> {
+                                val intent = packageManager.getLaunchIntentForPackage(action.pkg)
+                                if (intent != null) {
+                                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    startActivity(intent)
+                                    kotlinx.coroutines.delay(1500)
+                                    if (svc.activeActionPackage() == action.pkg) ActionOutcome.COMPLETED
+                                    else ActionOutcome.UNKNOWN
+                                } else ActionOutcome.NOT_STARTED
+                            }
+                        }
                     }
-                    is com.zhuolin.yunkai.service.screen.WriteAction.Back -> svc.pressBack()
-                    is com.zhuolin.yunkai.service.screen.WriteAction.Home -> svc.pressHome()
-                    is com.zhuolin.yunkai.service.screen.WriteAction.Finished -> true
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Back ->
+                        if (svc.pressBack()) ActionOutcome.COMPLETED else ActionOutcome.NOT_STARTED
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Home ->
+                        if (svc.pressHome()) ActionOutcome.COMPLETED else ActionOutcome.NOT_STARTED
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Finished -> ActionOutcome.COMPLETED
                 }
             },
         )

@@ -54,7 +54,7 @@ internal fun ChatViewModel.resumeTask(context: Context) {
                     }
                 },
                 isCancelled = { gen != genId },
-                extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools() +
+                extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools(gen) +
                     com.zhuolin.yunkai.memory.createMemoryTools(app.memoryStore) {
                         app.configStore.load().memoryGear
                     },

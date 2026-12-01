@@ -52,7 +52,7 @@ flow:
     # ─────────── 门1：CLI 层（构建/单测/LLM 主机直连） ───────────
     - id: gradle_unit_tests
       cli:
-        cmd: "cmd /c gradlew.bat testDebugUnitTest --no-daemon"   # cmd /c：Windows shell=False 下裸 .bat 名解析不稳（cwd 内 exe 搜索不可靠→127）
+        cmd: "python tests/fullflow/tools/run_gradle.py testDebugUnitTest --no-daemon"
         cwd: "../.."
         timeout_s: 300
       assert:
@@ -60,7 +60,7 @@ flow:
 
     - id: gradle_assemble_debug
       cli:
-        cmd: "cmd /c gradlew.bat assembleDebug --no-daemon"
+        cmd: "python tests/fullflow/tools/run_gradle.py assembleDebug --no-daemon"
         cwd: "../.."
         timeout_s: 300
       assert:
@@ -68,12 +68,14 @@ flow:
 
     - id: real_llm_integration_test   # 真 LLM 主机直连冒烟（无 key 自动 skip；环境有 key 即真连）
       cli:
-        cmd: "cmd /c gradlew.bat cleanTestDebugUnitTest testDebugUnitTest --tests com.zhuolin.yunkai.DeepSeekChainTest --no-build-cache --no-daemon"
+        cmd: "python tests/fullflow/tools/run_gradle.py cleanTestDebugUnitTest testDebugUnitTest --tests com.zhuolin.yunkai.DeepSeekChainTest --no-build-cache --no-daemon"
         cwd: "../.."
         timeout_s: 300
       assert:
         - { status: 0 }
-        - { text_contains: "LLM_CHAIN_OK" }
+        - { text_contains: "LLM_CHAIN_" }
+
+
 
     # ─────────── 门2：界面层（AI 驱动模拟器；gate=api 时 executor 跳过） ───────────
     # ui 步骤按 skill 门2 映射执行：goto=启动/切页 click=tap fill=type

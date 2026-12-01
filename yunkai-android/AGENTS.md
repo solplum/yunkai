@@ -1,7 +1,7 @@
 # yunkai-android（云开 Android 版）— Agent 规则
 
 ## 定位
-自用 Android **桌面 agent**（鸿蒙版云开 M1 的忠实移植，Kotlin + Jetpack Compose）：打开即对话，agent loop 多步工具调用；@技能名 强制技能 / 自动路由可关；回答=聊天气泡或整页 HTML 画布（eli5 为内置 skill）。独立 git 仓库，纯本地（无 remote）。目录 project/yunkai/yunkai-android（双子结构，兄弟仓 yunkai-harmony）。
+Android **本地手机 AI Agent**（Kotlin + Jetpack Compose）：打开即对话，agent loop 多步工具调用；@技能名 强制技能 / 自动路由可关；回答=聊天气泡或整页 HTML 画布（eli5 / 狗头军师为内置 skill）。独立于鸿蒙端进行 Android 能力深耕，共享目录 `project/yunkai/yunkai-android`（兄弟仓 `yunkai-harmony`）。
 
 ## 构建与测试
 - 环境变量：`ANDROID_HOME=D:\Android\Sdk`，`JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot`（**实测 JBR 不带 jlink.exe，AGP JdkImageTransform 直接失败**，构建必须用完整 JDK——计划原写 JBR 已按实测修正；路径含空格命令行一律加双引号）
@@ -40,16 +40,27 @@ Kotlin 2.0.21 + AGP 8.9.1（compileSdk 36 / minSdk 30 / targetSdk 36）+ Compose
 - LLM 请求体显式 `max_tokens=16384`；流式口径（2026-10-01 门0 修正）：主对话链路恒走 `chatStream`（SSE, stream=true，LlmClient.kt），仅摘要链路 `chatMessage` stream=false——硬约束原文「stream=false（SSE 是 M2 的事）」已过期，以实现为准
 - 协议字段蛇形：`tool_calls`/`tool_call_id`/`max_tokens` 必须 @SerialName 映射，Kotlin 属性驼峰——缺了 function calling 静默失效
 - AgentLoop 工具执行失败一律 `{"error":...}` JSON 字符串回传模型，绝不抛异常中断循环
-- API key / 搜索 key 只存设备本地 DataStore，永不进仓库/报告/日志/测试断言
+- API key / 搜索 key 经 `SecretCipher`（`AndroidKeyStore` 256-bit AES-GCM）加密后落 DataStore，永不进仓库/报告/日志/测试断言
 - 渲染形态唯一判定口径：`HtmlGuard.sanitize` + `ReplyKind.detect`（前缀 `<!doctype`/`<html` 不区分大小写）
 - WebView 加载 HTML 一律 `data:text/html;base64,...` URL（`loadData` 有中文编码坑，禁止用）；`javaScriptEnabled=false` 双保险
-- HTML 解析用正则直译鸿蒙版语义（parseBing/stripTags/decodeEntities），**不引入 jsoup**——保持两端行为逐字节一致
-- `SearchClient.STOPWORDS` 与鸿蒙版逐字一致，一个词不许改
+- **双端解耦定案（2026-11-18）**：仅保留可移植内核与忆枢协议（`AgentLoop` 核心循环契约、忆枢存储/BM25/`PrivacyGate` 测试向量、`HtmlGuard`、`SkillImporter`、内置技能配方 `skill_eli5.md` / `skill_goutoujunshi.md`）的双端语义对齐；解除 Android 端「以鸿蒙为唯一依据」及第三方库禁令（允许 Android 独立引入 `AndroidKeyStore`、离线 OCR、多协议与深层系统能力）
 - 单文件不超过 500 行；单测全在 `app/src/test/`（JVM），不进 `androidTest/`
 - **LlmClient readTimeout 必须 ≥600s**：非流式 glm-4.7 长文生成实测 140s+，180s 必超时（模拟器真 key 两次复现 `send failed: timeout`）
-- 鸿蒙源码（移植语义唯一依据）：`../yunkai-harmony/entry/src/main/ets/`；**eli5 配方与 yunkai-harmony 的 `entry/src/main/resources/rawfile/skill_eli5.md` 保持逐字节一致（md5 对拍），改动须双端同步**
+- 鸿蒙可移植内核参照：`../yunkai-harmony/entry/src/main/ets/`（仅内核/忆枢/内置技能契约双端对齐；OS 执行层、UI 与安全存储由 Android 独立演进）
 - 每个 Task 结束即 commit（commit message 不带任何 AI 署名）
 - **改 `app/src/**` 的 hook 口径（2026-10-07 全天实测更新）**：Write/Edit 直改已畅通（旧「必拦」口径过期，插件配置已变）；Mimosa 仍拦两类：①`git add`+`commit` 与「Bash python 改源码」同命令组合（拆步跑）；②超长 heredoc python（改用 Write 落 `_tmp*.py` 脚本文件再执行，用完即删）
+
+## Phase 0 基线收口（2026-11-18）
+- 修复在途写操作状态机 3 处缝隙：`waitForTarget` 返回前恢复 `PlanState.Executing(index)` 并记录 `resumedFromPause` 供 `OpenApp` 校验；`evaluateSensitiveAction` 收口 `OpenApp` 自包名误报与遮挡态 fail-closed；`PlanCard` 从 `WritePlanExecutor` 公开快照直读 `lastPauseReason` 与 `failedSteps`，跨页重组不丢失败红标与暂停原因。
+- 修复 3 个基线硬伤：① 拆分 `AgentLoop.DEFAULT_PERSONA_SEED`（43 字）与 `AGENT_SYSTEM`（967 字），消除 `persona` 开局超 `600` 上限与重复注入，并自动迁移存量库；② 新增 `AgentLoop.isCanvasSkill`，仅画布/HTML 技能隔离 M2 与记忆工具，恢复 `@狗头军师` 等非画布技能的忆枢记忆能力；③ 新增 `SecretCipher`（`AndroidKeyStore` AES-GCM，随机系统 IV），加密存储 `apiKey` / `searchApiKey` 并自动迁移旧版明文，同时修复 `SettingsViewModel.collect()` 保存重置 `longModel` 的问题。
+- 正式落槌双端解耦并校真文档/测试清单（`yunkai-harmony/tests/fullflow/manifest.yaml` 同步修正端口 `5557`、单测断言 `86` 及过期 UI 选择器）。
+
+## 手机操作进展（2026-11-02）
+- 手势等待系统完成回调；已派发后中断/超时记 unknown，持久记录待用户核实，不自动重放。
+- 逐步核对前台目标；需要确认时用户手动切回目标后继续，不以旧坐标自动切回。
+- 无法通过无障碍写入的自绘输入框目前要求手动输入，不覆盖系统剪贴板。
+- 离线 JVM 全量 278 项和 debug 构建通过；系统文件同步、实际手势和界面均未真机验证。
+- 后台独立屏仅在隔离目录试验，尚无设备验收，未接入本仓产品。
 
 ## 当前状态（2026-10-08）
 - **10-07~08 大功能连发轮（16+ 提交，全量审查修复轮 48c62c6 收口）**：①悬浮球拖底缘消失链成熟——几何不可达修复（bd686f7，WM 参数=父帧相对坐标，判定用 getLocationOnScreen 锚）→ 云散雾化特效（0ac1535，CloudDissolveView 独立 overlay 同帧换场）→ 底缘全宽柔光带（3231585，BottomGlowView）→ 三口径统一（5247980，BottomGlow.ZONE_FRACTION=0.12 单一来源：光带范围=临界暗示=消失判定）；②「发消息没回」治理——流式自愈（72b9941：SSE 30s 卡流看门狗+零 delta 重连+[DONE] 缺失判中断，MockWebServer 4 用例）+ 消息生命周期（62f64de：Room v6 status/error 列，发送即落库 pending，失败/取消/杀进程转 failed 留痕，失败角标+重试钮，开局清扫）；③编辑交互终态（51138e9/f366da8）：点按气泡→操作条（✎编辑/⧉复制/🗑删除），长按=SelectionContainer 选字，编辑=快照语义可取消（editSnapshot），编辑态锁会话（load 时快照恢复）；④会话管理三件套（edc7507）：长按会话=菜单（重命名/📌置顶/🗄归档），直接删除退役——归档=软删除唯一出口，设置页归档区可恢复，30 天启动清扫，Room v7；⑤无障碍看护（dad735f/57163c8）：设置页必要权限体检卡（四态+修复钮+启动自愈）+ 运行时看护（断开 5s 确认→后台通知/前台弹窗，重连自动清）；⑥稳定性与 UX：抽屉实底化（paperBase）、代码块复制、编辑确认弹窗、通知取消 API 修复（nm.cancel 而非 notify(id,null)）。

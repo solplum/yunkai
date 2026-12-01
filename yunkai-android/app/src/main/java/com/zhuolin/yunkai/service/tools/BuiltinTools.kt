@@ -54,9 +54,9 @@ object BuiltinTools {
             null
         }
 
-    // web_search：{query} → SearchClient.search（必应轨已带关键词提取）→ 前 5 条拼
+    // web_search：{query} → SearchClient.search（必应轨带关键词提取，deepseek 轨带 128 字符截断）→ 前 5 条拼
     // `[1] 标题\n摘要\n链接` 文本。
-    // 密钥前置引导：博查/Tavily 需 key，未配置时直接给可操作的引导文案，
+    // 密钥前置引导：DeepSeek 需 key（支持官方直连复用模型 key），未配置时直接给可操作引导文案，
     // 不让裸 401 error 下传给模型（必应爬取免 key 不受影响）。
     private fun buildWebSearch(cfg: AppConfig): AgentTool = object : AgentTool() {
         override val name = "web_search"
@@ -67,8 +67,16 @@ object BuiltinTools {
 
         override suspend fun execute(argsJson: String): String = run {
             try {
-            if ((cfg.searchProvider == "bocha" || cfg.searchProvider == "tavily") && cfg.searchApiKey.isEmpty()) {
-                return BuiltinTools.err("未配置搜索密钥，请在设置页填写搜索密钥；或将搜索源切换为必应(免key)后重试。")
+            if (cfg.searchProvider == "deepseek") {
+                val key = SearchClient.resolveDeepSeekKey(cfg)
+                if (key.isEmpty()) {
+                    val msg = if (cfg.baseUrl.isNotEmpty() && !cfg.baseUrl.contains("api.deepseek.com")) {
+                        "当前大模型为第三方代理，请在设置页单独配置官方 DeepSeek 搜索密钥；或将搜索源切换为必应(免key)后重试。"
+                    } else {
+                        "未配置 DeepSeek 密钥，请在设置页填写大模型密钥或搜索密钥；或切换为必应(免key)后重试。"
+                    }
+                    return BuiltinTools.err(msg)
+                }
             }
             val query = BuiltinTools.requireField(parseArgs(argsJson) ?: JsonObject(emptyMap()), "query")
             if (query.isEmpty()) {

@@ -317,14 +317,14 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
             FieldLabel("搜索源")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ProviderRadio("bing", "必应(免key)", vm)
-                ProviderRadio("bocha", "博查", vm)
-                ProviderRadio("tavily", "Tavily", vm)
+                Spacer(Modifier.width(16.dp))
+                ProviderRadio("deepseek", "DeepSeek", vm)
             }
             FieldLabel("搜索密钥")
             OutlinedTextField(
                 value = vm.searchApiKey.value,
                 onValueChange = { vm.searchApiKey.value = it },
-                placeholder = { Text("博查或 Tavily 的 key") },
+                placeholder = { Text("DeepSeek 搜索 key（可选）") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -332,7 +332,7 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             )
             Text(
-                "搜索源选博查/Tavily 时需填密钥；必应免密钥。是否搜索由 agent 在对话中自主决定",
+                "必应免密钥；DeepSeek 搜索若留空且大模型为官方直连，将自动复用大模型密钥。是否搜索由 agent 在对话中自主决定",
                 fontSize = 12.sp, color = TextFaint,
             )
         }

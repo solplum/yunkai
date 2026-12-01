@@ -142,7 +142,7 @@ data class AppConfig(
     // 保留字段（auto|builtin|external）：鸿蒙版 agent 重构后 UI 三选已下线，
     // 字段保留供 SearchRouter（备胎搜索轨，未接线）语义完整；不进设置页
     var searchMode: String = "auto",
-    var searchProvider: String = "bing", // bing(免key爬取) | bocha | tavily
+    var searchProvider: String = "bing", // bing(免key爬取) | deepseek
     var searchApiKey: String = "",
     // 忆枢隐私挡位（协议 §2/§5，wire 字符串 strict|standard|free）：
     // 默认 strict，未匹配回退 strict（PrivacyGate.Gear.fromWire）；M1c 进设置 UI，本期只加存储字段

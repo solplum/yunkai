@@ -1,16 +1,11 @@
-// 搜索客户端：博查/Tavily/必应爬取 三 provider，snippet 超 200 字截断
+// 搜索客户端：必应爬取(免key默认) / DeepSeek官方API(可选付费)，snippet 超 200/800 字截断
 import { http } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppConfig, SearchHit } from '../model/Types';
 
-interface BochaPage { name: string; url: string; summary?: string; snippet?: string }
-interface BochaWebPagesInner { value?: BochaPage[] }
-interface BochaWebPages { webPages?: BochaWebPagesInner }
-interface BochaResp { code: number; data?: BochaWebPages }
-interface TavilyResult { title: string; url: string; content: string }
-interface TavilyResp { results: TavilyResult[] }
-interface BochaReq { query: string; summary: boolean; count: number }
-interface TavilyReq { query: string; max_results: number }
+interface DeepSeekResult { title: string; url: string; snippet?: string; summary?: string }
+interface DeepSeekResp { results?: DeepSeekResult[] }
+interface DeepSeekReq { query: string; count: number }
 
 export class SearchClient {
   private cfg: AppConfig;
@@ -19,17 +14,14 @@ export class SearchClient {
     this.cfg = cfg;
   }
 
-  // 按 cfg.searchProvider 分派（bing 爬取无需 key）
-  // 必应对整句自然语言查询易被疑问词带偏（实测「这周国际上有什么科技大事」搜出单字释义），
-  // 只对 bing 做关键词提取；博查/Tavily 本身支持自然语言查询保留原句
+  // 按 cfg.searchProvider 分派（bing 爬取无需 key，deepseek 官方 API 支持自然语言）
+  // 必应对整句自然语言查询易被疑问词带偏，只对 bing 做关键词提取；DeepSeek 官方自研引擎支持整句保留原句
   async search(query: string): Promise<SearchHit[]> {
-    if (this.cfg.searchProvider === 'tavily') {
-      return SearchClient.searchTavily(this.cfg.searchApiKey, query);
+    if (this.cfg.searchProvider === 'deepseek') {
+      const key = SearchClient.resolveDeepSeekKey(this.cfg);
+      return SearchClient.searchDeepSeek(key, query);
     }
-    if (this.cfg.searchProvider === 'bing') {
-      return SearchClient.searchBing(SearchClient.extractKeywords(query));
-    }
-    return SearchClient.searchBocha(this.cfg.searchApiKey, query);
+    return SearchClient.searchBing(SearchClient.extractKeywords(query));
   }
 
   // 疑问词/时间词/口语句式停用词：整句提问剥掉后剩核心名词，搜索引擎召回质量更高
@@ -61,43 +53,30 @@ export class SearchClient {
     return parts.slice(0, 6).join(' ');
   }
 
-  // 截断 helper：snippet 超 200 字截断
-  private static truncate(s: string): string {
-    return s.length > 200 ? s.substring(0, 200) : s;
+  // 截断 helper：默认超 200 字截断，DeepSeek 模型长摘要可传参放宽（如 800 字）
+  static truncate(s: string, maxLen: number = 200): string {
+    return s.length > maxLen ? s.substring(0, maxLen) : s;
   }
 
-  // POST https://api.bochaai.com/v1/web-search
-  // 头 Authorization: Bearer {key}；体 {"query":query,"summary":true,"count":5}
-  // 解析 data.webPages.value[]：snippet 取 summary 非空否则 snippet 字段；HTTP≠2xx 抛 `搜索 HTTP ${code}: 前300字`
-  static async searchBocha(key: string, query: string): Promise<SearchHit[]> {
-    const hr = http.createHttp();
-    try {
-      const reqBody: BochaReq = { query: query, summary: true, count: 5 };
-      const opt: http.HttpRequestOptions = {
-        method: http.RequestMethod.POST,
-        header: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
-        extraData: JSON.stringify(reqBody),
-        readTimeout: 20000,
-        connectTimeout: 15000,
-        expectDataType: http.HttpDataType.STRING
-      };
-      const resp = await hr.request('https://api.bochaai.com/v1/web-search', opt);
-      if (resp.responseCode < 200 || resp.responseCode >= 300) {
-        throw new Error(`搜索 HTTP ${resp.responseCode}: ${String(resp.result).substring(0, 300)}`);
-      }
-      return SearchClient.parseBocha(String(resp.result));
-    } finally {
-      hr.destroy();
+  // 解析 DeepSeek Key：显式 searchApiKey 优先；若未填且 baseUrl 严格直连 api.deepseek.com 则自动复用模型 key
+  static resolveDeepSeekKey(cfg: AppConfig): string {
+    if (cfg.searchApiKey !== '') {
+      return cfg.searchApiKey;
     }
+    if (cfg.baseUrl.indexOf('api.deepseek.com') >= 0) {
+      return cfg.apiKey;
+    }
+    return '';
   }
 
-  // POST https://api.tavily.com/search
-  // 头 Authorization: Bearer {key}；体 {"query":query,"max_results":5}
-  // 解析 results[]：snippet 取 content 截断；错误处理同上
-  static async searchTavily(key: string, query: string): Promise<SearchHit[]> {
+  // POST https://api.deepseek.com/v1/tools/search
+  // 头 Authorization: Bearer {key}；体 {"query":safeQuery,"count":5}
+  // 门0 防线：query 严格截断 128 字符，防官方接口报 400
+  static async searchDeepSeek(key: string, query: string): Promise<SearchHit[]> {
     const hr = http.createHttp();
     try {
-      const reqBody: TavilyReq = { query: query, max_results: 5 };
+      const safeQuery = query.trim().substring(0, 128);
+      const reqBody: DeepSeekReq = { query: safeQuery, count: 5 };
       const opt: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` },
@@ -106,11 +85,11 @@ export class SearchClient {
         connectTimeout: 15000,
         expectDataType: http.HttpDataType.STRING
       };
-      const resp = await hr.request('https://api.tavily.com/search', opt);
+      const resp = await hr.request('https://api.deepseek.com/v1/tools/search', opt);
       if (resp.responseCode < 200 || resp.responseCode >= 300) {
         throw new Error(`搜索 HTTP ${resp.responseCode}: ${String(resp.result).substring(0, 300)}`);
       }
-      return SearchClient.parseTavily(String(resp.result));
+      return SearchClient.parseDeepSeek(String(resp.result));
     } finally {
       hr.destroy();
     }
@@ -185,35 +164,26 @@ export class SearchClient {
     return out;
   }
 
-  // 纯函数：博查响应 → SearchHit[]
-  static parseBocha(jsonStr: string): SearchHit[] {
-    const obj = JSON.parse(jsonStr) as BochaResp;
-    if (obj.data === undefined || obj.data.webPages === undefined || obj.data.webPages.value === undefined) {
+  // 纯函数：DeepSeek 响应 → SearchHit[]（优先长摘要并放宽至 800 字）
+  static parseDeepSeek(jsonStr: string): SearchHit[] {
+    const obj = JSON.parse(jsonStr) as DeepSeekResp;
+    if (obj.results === undefined || !Array.isArray(obj.results)) {
       return [];
     }
-    const items = obj.data.webPages.value;
-    const out: SearchHit[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const it = items[i];
-      const raw = (it.summary !== undefined && it.summary !== '') ? it.summary : (it.snippet !== undefined ? it.snippet : '');
-      const hit: SearchHit = {
-        title: it.name,
-        url: it.url,
-        snippet: SearchClient.truncate(raw)
-      };
-      out.push(hit);
-    }
-    return out;
-  }
-
-  // 纯函数：Tavily 响应 → SearchHit[]
-  static parseTavily(jsonStr: string): SearchHit[] {
-    const obj = JSON.parse(jsonStr) as TavilyResp;
     const out: SearchHit[] = [];
     for (let i = 0; i < obj.results.length; i++) {
       const it = obj.results[i];
-      const hit: SearchHit = { title: it.title, url: it.url, snippet: SearchClient.truncate(it.content) };
-      out.push(hit);
+      const raw = (it.summary !== undefined && it.summary !== '') ? it.summary : (it.snippet !== undefined ? it.snippet : '');
+      const title = it.title || '';
+      const url = it.url || '';
+      if (title !== '' && url !== '') {
+        const hit: SearchHit = {
+          title: title,
+          url: url,
+          snippet: SearchClient.truncate(raw, 800)
+        };
+        out.push(hit);
+      }
     }
     return out;
   }

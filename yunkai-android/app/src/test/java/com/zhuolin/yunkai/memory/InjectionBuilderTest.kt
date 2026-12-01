@@ -183,4 +183,34 @@ class InjectionBuilderTest {
         assertTrue(sys.startsWith(AGENT_SYSTEM_ANCHOR))
         assertFalse(sys.contains("[记忆系统说明]"))
     }
+
+    @Test
+    fun `默认 persona 种子不超预算且不在 system 中重复注入`() = runTest {
+        assertTrue(AgentLoop.DEFAULT_PERSONA_SEED.length <= MemoryStore.CORE_PERSONA_LIMIT)
+        val store = InMemoryMemoryStore()
+        var sys = ""
+        AgentLoop.run(cfg(), EmptySkillRepo(), emptyList(), "你好", null, {},
+            fakeChat = { ms, _, _ ->
+                if (sys.isEmpty()) sys = ms[0].content
+                OpenAiMessage("好的")
+            },
+            memory = store)
+        assertEquals(AgentLoop.DEFAULT_PERSONA_SEED, store.coreBlocks["persona"]!!.content)
+        assertFalse(sys.contains("[persona 记忆块"))
+        // 首跑后可直接追加 persona，不再因初始种子爆 600 上限失败
+        val appendTool = createMemoryTools(store) { "strict" }.first { it.name == MemoryTools.TOOL_CORE_APPEND }
+        val res = appendTool.execute("""{"block":"persona","content":"喜欢用生活比喻"}""")
+        assertTrue(res.contains("\"appended\":true"))
+        assertTrue(store.coreBlocks["persona"]!!.content.contains("喜欢用生活比喻"))
+    }
+
+    @Test
+    fun `存量旧版 AGENT_SYSTEM 种子自动瘦身为短种子`() = runTest {
+        val store = InMemoryMemoryStore()
+        store.putCoreBlock(MemoryStore.BLOCK_PERSONA, AgentLoop.AGENT_SYSTEM)
+        AgentLoop.run(cfg(), EmptySkillRepo(), emptyList(), "你好", null, {},
+            fakeChat = { _, _, _ -> OpenAiMessage("好的") },
+            memory = store)
+        assertEquals(AgentLoop.DEFAULT_PERSONA_SEED, store.coreBlocks["persona"]!!.content)
+    }
 }

@@ -6,7 +6,6 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
@@ -158,58 +157,36 @@ class ScreenSenseService : AccessibilityService() {
     }
 
     // ── 手势基元（M2a）：全部 dispatchGesture 实现，坐标屏幕系 ──
-    // 最后一次 tap 的屏幕坐标（Input 长按粘贴降级用：计划里 Input 前总有聚焦用的 tap）
-    var lastTapX = Int.MIN_VALUE
-    var lastTapY = Int.MIN_VALUE
-
-    fun performTap(x: Float, y: Float): Boolean {
-        lastTapX = x.toInt(); lastTapY = y.toInt()
-        val path = android.graphics.Path().apply { moveTo(x, y) }
-        val b = android.accessibilityservice.GestureDescription.Builder()
-            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 10L))
-        return dispatchGesture(b.build(), null, null)
+    private suspend fun dispatchAndWait(
+        gesture: android.accessibilityservice.GestureDescription, timeoutMs: Long,
+    ): ActionOutcome = awaitGestureResult(timeoutMs) { complete ->
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: android.accessibilityservice.GestureDescription) {
+                complete(true)
+            }
+            override fun onCancelled(gestureDescription: android.accessibilityservice.GestureDescription) {
+                complete(false)
+            }
+        }, null)
     }
 
-    fun performLongPress(x: Float, y: Float, durMs: Long = 900L): Boolean {
+    suspend fun performTap(x: Float, y: Float): ActionOutcome {
         val path = android.graphics.Path().apply { moveTo(x, y) }
-        val b = android.accessibilityservice.GestureDescription.Builder()
-            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, durMs))
-        return dispatchGesture(b.build(), null, null)
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 10L)).build()
+        return dispatchAndWait(gesture, 3_010L)
     }
 
-    fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durMs: Long): Boolean {
+    suspend fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durMs: Long): ActionOutcome {
         val path = android.graphics.Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
-        val b = android.accessibilityservice.GestureDescription.Builder()
-            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, durMs))
-        return dispatchGesture(b.build(), null, null)
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, durMs)).build()
+        return dispatchAndWait(gesture, durMs + 3_000L)
     }
 
-    // 输入：先聚焦目标框再 ACTION_SET_TEXT（不依赖 IME，规避输入法碎字）
-    fun setText(x: Float, y: Float, text: String): Boolean {
-        if (!performTap(x, y)) return false
-        SystemClock.sleep(300)
-        val root = rootInActiveWindow ?: return false
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var target: AccessibilityNodeInfo? = null
-        var n = 0
-        while (queue.isNotEmpty() && n < 600) {
-            val cur = queue.removeFirst(); n++
-            if (cur.isEditable && cur.isFocused) { target = cur; break }
-            for (i in 0 until cur.childCount) cur.getChild(i)?.let { queue.add(it) }
-        }
-        val t = target ?: return false
-        val args = android.os.Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        return t.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-    }
-
-    // 无坐标输入：找当前 focused editable 注入文本（Input 动作执行用；聚焦由计划里的前置 tap 负责）。
-    // 三级级联+写后验证（2026-10-08 微信搜索页实测：SET_TEXT 返回 true 但自绘控件忽略内容——
-    // 「动作成功」不等于「文本写入」，必须回读比对）：①SET_TEXT+回读 ②PASTE+回读 ③长按+视觉粘贴。
-    fun setTextFocused(text: String): Boolean {
-        val root = rootInActiveWindow ?: return false
+    // 仅在找到聚焦输入框时尝试写入；无法回读时不能断言没有发生输入。
+    internal fun setTextFocused(text: String): ActionOutcome {
+        val root = rootInActiveWindow ?: return ActionOutcome.INPUT_UNAVAILABLE
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var n = 0
@@ -221,27 +198,22 @@ class ScreenSenseService : AccessibilityService() {
             if (cur.isEditable && cur.isFocused) {
                 cur.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 android.os.SystemClock.sleep(200)
-                if (cur.text?.toString()?.contains(text.take(8)) == true) {
-                    android.util.Log.i("yunkai", "input via SET_TEXT(focused) verified")
-                    return true
-                }
-                // SET_TEXT 假成功：同节点改走 PASTE 再回读
-                if (cur.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
-                    android.os.SystemClock.sleep(300)
-                    if (cur.text?.toString()?.contains(text.take(8)) == true) {
-                        android.util.Log.i("yunkai", "input via PASTE(focused) verified")
-                        return true
-                    }
-                }
+                cur.refresh()
+                return if (cur.text?.toString() == text) ActionOutcome.COMPLETED else ActionOutcome.UNKNOWN
             }
             for (i in 0 until cur.childCount) cur.getChild(i)?.let { queue.add(it) }
         }
-        // ③ 剪贴板已备好，走长按+视觉粘贴（longPressPasteInput，Input 分支调用方兜底）
-        return false
+        return ActionOutcome.INPUT_UNAVAILABLE
     }
 
     fun pressBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     fun pressHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    // Unlike readForeground, action dispatch must never use the app behind our overlay.
+    fun activeActionPackage(): String? {
+        if (FlashActivity.panelForeground) return null
+        return rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
+    }
 
     // 读当前前台窗口：返回 (包名, 节点快照)。无前台窗口/未授权返回 null。
     // rootInActiveWindow 在窗口切换动画/服务重绑等时机会瞬时返回 null（门2 ⑱ 实测），

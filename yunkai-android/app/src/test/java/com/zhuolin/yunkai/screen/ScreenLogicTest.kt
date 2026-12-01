@@ -6,6 +6,8 @@ import com.zhuolin.yunkai.service.screen.ScreenGuard
 import com.zhuolin.yunkai.service.screen.isActivityWindow
 import com.zhuolin.yunkai.service.screen.ScreenNode
 import com.zhuolin.yunkai.service.screen.ScreenRouteTable
+import com.zhuolin.yunkai.service.screen.WriteAction
+import com.zhuolin.yunkai.service.screen.evaluateSensitiveAction
 import com.zhuolin.yunkai.service.screen.notifySummary
 import com.zhuolin.yunkai.service.screen.parseOpenAppArg
 import org.junit.Assert.assertEquals
@@ -144,5 +146,34 @@ class ScreenLogicTest {
     @Test fun actWin_emptyFieldsExcluded() {
         assertFalse(isActivityWindow("", "com.any.Activity"))
         assertFalse(isActivityWindow("com.any", ""))
+    }
+
+    // ── 写操作前敏感评估（含自包名与遮挡防护）──
+    @Test fun sens_openAppAllowsSelfPkgAndBlocksBlacklistedTarget() {
+        val self = "com.zhuolin.yunkai"
+        val selfPageWithSensitiveChat = self to listOf(ScreenNode("帮我输入密码支付", "TextView", 10, 10, false, false))
+        assertEquals(null, evaluateSensitiveAction(WriteAction.OpenApp("com.android.settings"), self, selfPageWithSensitiveChat, null, emptySet()))
+        assertTrue(evaluateSensitiveAction(WriteAction.OpenApp("com.eg.android.AlipayGphone"), self, selfPageWithSensitiveChat, null, emptySet())!!.contains("黑名单"))
+    }
+
+    @Test fun sens_tapFailsClosedWhenOccludedOrBlankOrMissing() {
+        val self = "com.zhuolin.yunkai"
+        val tap = WriteAction.Tap(100, 200)
+        assertTrue(evaluateSensitiveAction(tap, self, null, null, emptySet())!!.contains("读不到"))
+        assertTrue(evaluateSensitiveAction(tap, self, "" to emptyList(), null, emptySet())!!.contains("读不到"))
+        assertTrue(evaluateSensitiveAction(tap, self, self to emptyList(), "com.android.settings", emptySet())!!.contains("遮挡"))
+        assertTrue(evaluateSensitiveAction(tap, self, self to emptyList(), "com.eg.android.AlipayGphone", emptySet())!!.contains("黑名单"))
+    }
+
+    @Test fun sens_targetPasswordAndSensitiveKeywordHit() {
+        val self = "com.zhuolin.yunkai"
+        val tap = WriteAction.Tap(100, 200)
+        val pwdPage = "com.demo.app" to listOf(ScreenNode("", "EditText", 50, 50, true, true))
+        val kwPage = "com.demo.app" to listOf(ScreenNode("请输入短信验证码", "TextView", 50, 50, false, false))
+        val cleanPage = "com.demo.app" to listOf(ScreenNode("首页", "TextView", 50, 50, false, false))
+        assertTrue(evaluateSensitiveAction(tap, self, pwdPage, null, emptySet())!!.contains("密码框"))
+        assertTrue(evaluateSensitiveAction(tap, self, kwPage, null, emptySet())!!.contains("敏感词"))
+        assertEquals(null, evaluateSensitiveAction(tap, self, cleanPage, null, emptySet()))
+        assertTrue(evaluateSensitiveAction(WriteAction.Input("转账密码123"), self, cleanPage, null, emptySet())!!.contains("待输入文本"))
     }
 }

@@ -2,10 +2,12 @@
 // （实测 glm-4.7 不执行 web_search 工具，glm-4.5 可用——内置联网只在用户明确选择时用）
 // 外部轨道可用性 = 有搜索 key，或 provider=bing（爬取免 key）
 import { AppConfig, NetMode } from '../model/Types';
+import { SearchClient } from './SearchClient';
 
 export class SearchRouter {
   private static externalAvailable(cfg: AppConfig): boolean {
-    return cfg.searchApiKey !== '' || cfg.searchProvider === 'bing';
+    return cfg.searchProvider === 'bing' ||
+      (cfg.searchProvider === 'deepseek' && SearchClient.resolveDeepSeekKey(cfg) !== '');
   }
 
   static resolve(cfg: AppConfig): NetMode {

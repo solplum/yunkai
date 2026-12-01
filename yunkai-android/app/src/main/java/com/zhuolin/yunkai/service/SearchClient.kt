@@ -16,17 +16,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-// 搜索客户端：博查/Tavily/必应爬取 三 provider，snippet 超 200 字截断。
+// 搜索客户端：必应爬取(免key默认) / DeepSeek官方API(可选付费)，snippet 超 200/800 字截断。
 // 语义唯一依据：yunkai-harmony/entry/src/main/ets/service/SearchClient.ets（逐行翻译）
 class SearchClient(private val cfg: AppConfig) {
 
-    // 按 cfg.searchProvider 分派（bing 爬取无需 key）。
-    // 必应对整句自然语言查询易被疑问词带偏（实测「这周国际上有什么科技大事」搜出单字释义），
-    // 只对 bing 做关键词提取；博查/Tavily 本身支持自然语言查询保留原句
+    // 按 cfg.searchProvider 分派（bing 爬取无需 key，deepseek 官方 API 支持自然语言）。
+    // 必应对整句自然语言查询易被疑问词带偏，只对 bing 做关键词提取；DeepSeek 官方自研引擎支持整句保留原句
     suspend fun search(query: String): List<SearchHit> = when (cfg.searchProvider) {
-        "tavily" -> SearchClient.searchTavily(cfg.searchApiKey, query)
-        "bing" -> SearchClient.searchBing(SearchClient.extractKeywords(query))
-        else -> SearchClient.searchBocha(cfg.searchApiKey, query)
+        "deepseek" -> {
+            val key = SearchClient.resolveDeepSeekKey(cfg)
+            SearchClient.searchDeepSeek(key, query)
+        }
+        else -> SearchClient.searchBing(SearchClient.extractKeywords(query))
     }
 
     companion object {
@@ -69,8 +70,15 @@ class SearchClient(private val cfg: AppConfig) {
             return parts.take(6).joinToString(" ")
         }
 
-        // 截断 helper：snippet 超 200 字截断
-        private fun truncate(s: String): String = if (s.length > 200) s.substring(0, 200) else s
+        // 截断 helper：默认超 200 字截断，DeepSeek 模型长摘要可传参放宽（如 800 字）
+        fun truncate(s: String, maxLen: Int = 200): String = if (s.length > maxLen) s.substring(0, maxLen) else s
+
+        // 解析 DeepSeek Key：显式 searchApiKey 优先；若未填且 baseUrl 严格直连 api.deepseek.com 则自动复用模型 key
+        fun resolveDeepSeekKey(cfg: AppConfig): String {
+            if (cfg.searchApiKey.isNotEmpty()) return cfg.searchApiKey
+            if (cfg.baseUrl.contains("api.deepseek.com")) return cfg.apiKey
+            return ""
+        }
 
         private fun postJson(url: String, key: String, body: String): String {
             val req = Request.Builder()
@@ -86,26 +94,16 @@ class SearchClient(private val cfg: AppConfig) {
             }
         }
 
-        // POST https://api.bochaai.com/v1/web-search
-        // 头 Authorization: Bearer {key}；体 {"query":query,"summary":true,"count":5}
-        // 解析 data.webPages.value[]：snippet 取 summary 非空否则 snippet 字段；HTTP≠2xx 抛 `搜索 HTTP ${code}: 前300字`
-        suspend fun searchBocha(key: String, query: String): List<SearchHit> = withContext(Dispatchers.IO) {
+        // POST https://api.deepseek.com/v1/tools/search
+        // 头 Authorization: Bearer {key}；体 {"query":safeQuery,"count":5}
+        // 门0 防线：query 严格截断 128 字符，防官方接口报 400
+        suspend fun searchDeepSeek(key: String, query: String): List<SearchHit> = withContext(Dispatchers.IO) {
+            val safeQuery = query.trim().take(128)
             val text = postJson(
-                "https://api.bochaai.com/v1/web-search", key,
-                Json.encodeToString(BochaReq.serializer(), BochaReq(query)),
+                "https://api.deepseek.com/v1/tools/search", key,
+                Json.encodeToString(DeepSeekSearchReq.serializer(), DeepSeekSearchReq(safeQuery)),
             )
-            parseBocha(text)
-        }
-
-        // POST https://api.tavily.com/search
-        // 头 Authorization: Bearer {key}；体 {"query":query,"max_results":5}
-        // 解析 results[]：snippet 取 content 截断；错误处理同上
-        suspend fun searchTavily(key: String, query: String): List<SearchHit> = withContext(Dispatchers.IO) {
-            val text = postJson(
-                "https://api.tavily.com/search", key,
-                Json.encodeToString(TavilyReq.serializer(), TavilyReq(query)),
-            )
-            parseTavily(text)
+            parseDeepSeek(text)
         }
 
         // GET https://cn.bing.com/search?q={query}&mkt=zh-CN（本地爬取，免 key，国内直连稳）
@@ -169,38 +167,25 @@ class SearchClient(private val cfg: AppConfig) {
             return out
         }
 
-        // 纯函数：博查响应 → SearchHit[]
-        fun parseBocha(jsonStr: String): List<SearchHit> {
-            val obj = jsonAdaptive.parseToJsonElement(jsonStr) as? JsonObject ?: return emptyList()
-            val value = ((obj["data"] as? JsonObject)?.get("webPages") as? JsonObject)
-                ?.get("value") as? JsonArray ?: return emptyList()
-            val out = mutableListOf<SearchHit>()
-            for (item in value) {
-                val it = item as? JsonObject ?: continue
-                val summary = (it["summary"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: ""
-                val snippetRaw = (it["snippet"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: ""
-                val raw = if (summary.isNotEmpty()) summary else snippetRaw
-                out.add(SearchHit(
-                    title = (it["name"] as? JsonPrimitive)?.content ?: "",
-                    url = (it["url"] as? JsonPrimitive)?.content ?: "",
-                    snippet = truncate(raw),
-                ))
-            }
-            return out
-        }
-
-        // 纯函数：Tavily 响应 → SearchHit[]
-        fun parseTavily(jsonStr: String): List<SearchHit> {
+        // 纯函数：DeepSeek 响应 → SearchHit[]（优先长摘要并放宽至 800 字）
+        fun parseDeepSeek(jsonStr: String): List<SearchHit> {
             val obj = jsonAdaptive.parseToJsonElement(jsonStr) as? JsonObject ?: return emptyList()
             val results = obj["results"] as? JsonArray ?: return emptyList()
             val out = mutableListOf<SearchHit>()
             for (item in results) {
                 val it = item as? JsonObject ?: continue
-                out.add(SearchHit(
-                    title = (it["title"] as? JsonPrimitive)?.content ?: "",
-                    url = (it["url"] as? JsonPrimitive)?.content ?: "",
-                    snippet = truncate((it["content"] as? JsonPrimitive)?.content ?: ""),
-                ))
+                val summary = (it["summary"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: ""
+                val snippetRaw = (it["snippet"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: ""
+                val raw = if (summary.isNotEmpty()) summary else snippetRaw
+                val title = (it["title"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: ""
+                val url = (it["url"] as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: ""
+                if (title.isNotEmpty() && url.isNotEmpty()) {
+                    out.add(SearchHit(
+                        title = title,
+                        url = url,
+                        snippet = truncate(raw, 800),
+                    ))
+                }
             }
             return out
         }
@@ -208,9 +193,6 @@ class SearchClient(private val cfg: AppConfig) {
         private val jsonAdaptive = Json { ignoreUnknownKeys = true; isLenient = true }
 
         @kotlinx.serialization.Serializable
-        private data class BochaReq(val query: String, val summary: Boolean = true, val count: Int = 5)
-
-        @kotlinx.serialization.Serializable
-        private data class TavilyReq(val query: String, @kotlinx.serialization.SerialName("max_results") val maxResults: Int = 5)
+        private data class DeepSeekSearchReq(val query: String, val count: Int = 5)
     }
 }

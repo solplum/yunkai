@@ -78,7 +78,7 @@ export class AppConfig {
   autoRoute: boolean = true;          // 技能自动路由；false=仅 @名字 手动触发技能
   searchMode: string = 'auto';        // 保留字段（auto|builtin|external）：agent 重构后 UI 三选已下线，
                                       // 键不迁移不删除避免 schema 变动；不再被设置页读写
-  searchProvider: string = 'bing';    // bing(免key爬取) | bocha | tavily
+  searchProvider: string = 'bing';    // bing(免key爬取) | deepseek
   searchApiKey: string = '';
   memoryGear: string = 'strict';      // 忆枢隐私挡位（协议 §5：strict|standard|free，未知回退 strict）
   maxSteps: number = 25;              // 忆枢任务步数三档（协议 §2：10/25/50，非法收敛 25）

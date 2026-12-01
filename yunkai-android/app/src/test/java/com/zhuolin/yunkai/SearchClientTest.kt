@@ -64,22 +64,22 @@ class SearchClientTest {
     }
 
     @Test
-    fun `parse_bocha summary 优先于 snippet`() {
-        val j = "{\"code\":200,\"data\":{\"webPages\":{\"value\":[{\"name\":\"安全电压\",\"url\":\"https://a.b\",\"summary\":\"36V以下\"},{\"name\":\"t2\",\"url\":\"https://c.d\",\"snippet\":\"snip\"}]}}}"
-        val hits = SearchClient.parseBocha(j)
+    fun `parse_deepseek summary 优先于 snippet`() {
+        val j = "{\"results\":[{\"title\":\"安全电压\",\"url\":\"https://a.b\",\"summary\":\"36V以下\"},{\"title\":\"t2\",\"url\":\"https://c.d\",\"snippet\":\"snip\"}]}"
+        val hits = SearchClient.parseDeepSeek(j)
         assertEquals(2, hits.size)
         assertEquals("36V以下", hits[0].snippet)
         assertEquals("snip", hits[1].snippet)
     }
 
     @Test
-    fun `parse_tavily 取 content 截断200`() {
-        val long = "长".repeat(300)
-        val j = "{\"results\":[{\"title\":\"安全电压\",\"url\":\"https://a.b\",\"content\":\"36V以下\"},{\"title\":\"t2\",\"url\":\"https://c.d\",\"content\":\"$long\"}]}"
-        val hits = SearchClient.parseTavily(j)
+    fun `parse_deepseek 取 summary 截断800`() {
+        val long = "长".repeat(1000)
+        val j = "{\"results\":[{\"title\":\"安全电压\",\"url\":\"https://a.b\",\"summary\":\"36V以下\"},{\"title\":\"t2\",\"url\":\"https://c.d\",\"summary\":\"$long\"}]}"
+        val hits = SearchClient.parseDeepSeek(j)
         assertEquals(2, hits.size)
         assertEquals("安全电压", hits[0].title)
-        assertEquals(200, hits[1].snippet.length)
+        assertEquals(800, hits[1].snippet.length)
     }
 
     @Test

@@ -17,14 +17,14 @@ class SearchRouterTest {
     @Test
     fun `router_auto 智谱端点无key回退内置`() {
         val c = AppConfig(baseUrl = "https://open.bigmodel.cn/api/paas/v4")
-        c.searchProvider = "bocha"
+        c.searchProvider = "deepseek"
         assertEquals(NetMode.BUILTIN, SearchRouter.resolve(c))
     }
 
     @Test
     fun `router_auto 非智谱有key走外部`() {
         val c = AppConfig(baseUrl = "https://api.deepseek.com/v1")
-        c.searchProvider = "bocha"
+        c.searchProvider = "deepseek"
         c.searchApiKey = "sk-x"
         assertEquals(NetMode.EXTERNAL, SearchRouter.resolve(c))
     }
@@ -32,7 +32,7 @@ class SearchRouterTest {
     @Test
     fun `router_auto 无key非智谱为 none`() {
         val c = AppConfig(baseUrl = "https://api.deepseek.com/v1")
-        c.searchProvider = "bocha"
+        c.searchProvider = "deepseek"
         assertEquals(NetMode.NONE, SearchRouter.resolve(c))
     }
 
@@ -45,10 +45,10 @@ class SearchRouterTest {
 
     @Test
     fun `router builtin 强制内置 external 无key为 none`() {
-        val c1 = AppConfig(baseUrl = "https://api.deepseek.com/v1", searchProvider = "bocha", searchApiKey = "sk-x")
+        val c1 = AppConfig(baseUrl = "https://api.deepseek.com/v1", searchProvider = "deepseek", searchApiKey = "sk-x")
         c1.searchMode = "builtin"
         assertEquals(NetMode.BUILTIN, SearchRouter.resolve(c1))
-        val c2 = AppConfig(baseUrl = "https://api.deepseek.com/v1", searchProvider = "bocha")
+        val c2 = AppConfig(baseUrl = "https://api.deepseek.com/v1", searchProvider = "deepseek")
         c2.searchMode = "external"
         assertEquals(NetMode.NONE, SearchRouter.resolve(c2))
     }

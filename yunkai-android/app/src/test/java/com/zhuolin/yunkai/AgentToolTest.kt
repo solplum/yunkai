@@ -2,10 +2,12 @@ package com.zhuolin.yunkai
 
 import com.zhuolin.yunkai.model.AgentSkill
 import com.zhuolin.yunkai.model.AppConfig
+import com.zhuolin.yunkai.service.SearchClient
 import com.zhuolin.yunkai.service.tools.AgentTool
 import com.zhuolin.yunkai.service.tools.BuiltinTools
 import com.zhuolin.yunkai.store.SkillSource
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,12 +22,20 @@ class AgentToolTest {
     private fun repo(vararg skills: AgentSkill) = FakeSkillSource(skills.toList())
 
     @Test
-    fun `web_search bocha 未配 key 返回引导文案而非裸401`() = runTest {
-        val cfg = AppConfig(searchProvider = "bocha", searchApiKey = "")
+    fun `web_search deepseek 未配 key 返回引导文案而非裸401`() = runTest {
+        val cfg = AppConfig(searchProvider = "deepseek", searchApiKey = "")
         val tool = BuiltinTools.createAll(cfg, null, repo()).first { it.name == "web_search" }
         val out = tool.execute("""{"query":"AI"}""")
-        assertTrue(out.contains("未配置搜索密钥"))
+        assertTrue(out.contains("未配置 DeepSeek 密钥"))
         assertTrue(out.contains("必应"))
+    }
+
+    @Test
+    fun `web_search deepseek 第三方代理未配单独key返回代理提示`() = runTest {
+        val cfg = AppConfig(baseUrl = "https://api.siliconflow.cn/v1", apiKey = "sk-sf", searchProvider = "deepseek", searchApiKey = "")
+        val tool = BuiltinTools.createAll(cfg, null, repo()).first { it.name == "web_search" }
+        val out = tool.execute("""{"query":"AI"}""")
+        assertTrue(out.contains("第三方代理"))
     }
 
     @Test
@@ -86,5 +96,38 @@ class AgentToolTest {
     fun `use_skill 缺 name 参数返回 error JSON`() = runTest {
         val tool = BuiltinTools.createAll(AppConfig(), null, repo()).first { it.name == "use_skill" }
         assertTrue(tool.execute("""{}""").startsWith("{\"error\""))
+    }
+
+    @Test
+    fun `resolveDeepSeekKey 官方直连端点自动复用大模型key`() {
+        val cfgDirect = AppConfig(baseUrl = "https://api.deepseek.com/v1", apiKey = "sk-ds-main", searchApiKey = "")
+        assertEquals("sk-ds-main", SearchClient.resolveDeepSeekKey(cfgDirect))
+
+        val cfgExplicit = AppConfig(baseUrl = "https://api.deepseek.com/v1", apiKey = "sk-ds-main", searchApiKey = "sk-search-custom")
+        assertEquals("sk-search-custom", SearchClient.resolveDeepSeekKey(cfgExplicit))
+
+        val cfgProxy = AppConfig(baseUrl = "https://api.siliconflow.cn/v1", apiKey = "sk-sf", searchApiKey = "")
+        assertEquals("", SearchClient.resolveDeepSeekKey(cfgProxy))
+    }
+
+    @Test
+    fun `parseDeepSeek 优先长摘要并支持长文本`() {
+        val json = """
+            {
+              "results": [
+                {
+                  "title": "DeepSeek官网",
+                  "url": "https://www.deepseek.com",
+                  "snippet": "短摘要",
+                  "summary": "这是模型专用的长摘要内容，提供深度上下文细节。"
+                }
+              ]
+            }
+        """.trimIndent()
+        val hits = SearchClient.parseDeepSeek(json)
+        assertEquals(1, hits.size)
+        assertEquals("DeepSeek官网", hits[0].title)
+        assertEquals("https://www.deepseek.com", hits[0].url)
+        assertEquals("这是模型专用的长摘要内容，提供深度上下文细节。", hits[0].snippet)
     }
 }

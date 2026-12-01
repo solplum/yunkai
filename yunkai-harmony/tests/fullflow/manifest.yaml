@@ -11,7 +11,7 @@
 # com.zhuolin.eli5harmony（旧包，真机仍装着）、路径写的是已不存在的「列表页 /
 # 🌐 搜索开关」、单测数 19。本版按云开当前形态（打开即对话 + 左侧会话抽屉 +
 # 玻璃主题/主题三档 + 问候式引导页）重写：包名 com.zhuolin.yunkai、入口
-# EntryAbility、单测 43、门2 覆盖抽屉/主题/画布/技能导入。
+# EntryAbility、Logic.test.ets 86 用例、门2 覆盖抽屉/主题/画布/技能导入。
 # ═══════════════════════════════════════════════════════════════════
 name: yunkai-harmony v2 全流程
 target:
@@ -42,10 +42,11 @@ flow:
   steps:
     # ─────────── 门1：CLI 层（hvigor 构建 / 打包 / hdc 装机 / 模拟器单测）───────────
     # 前置：模拟器息屏时 aa test 会报 10106102（developer mode 下无法自动解锁），
+    # 前置：模拟器息屏时 aa test 会报 10106102（developer mode 下无法自动解锁），
     # 故先唤醒 + 解锁屏幕（harmonyos 模拟器 UI 自动化已知坑）
     - id: device_wake_screen
       cli:
-        cmd: ["D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe", "-t", "127.0.0.1:5555", shell, power-shell, wakeup]
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hdc", "-t", "127.0.0.1:5557", shell, power-shell, wakeup]
         cwd: "../.."
         timeout_s: 60
       assert:
@@ -53,7 +54,7 @@ flow:
 
     - id: device_unlock_screen
       cli:
-        cmd: ["D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe", "-t", "127.0.0.1:5555", shell, power-shell, setmode, "602"]
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hdc", "-t", "127.0.0.1:5557", shell, power-shell, setmode, "602"]
         cwd: "../.."
         timeout_s: 60
       assert:
@@ -61,7 +62,7 @@ flow:
 
     - id: device_online_check         # ⓿ 前置：模拟器在线（hdc 目标须含 127.0.0.1:555x；端口随重启漂移，跑前核对）
       cli:
-        cmd: ["D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe", list, targets]
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hdc", list, targets]
         cwd: "../.."
         timeout_s: 120
       assert:
@@ -71,7 +72,7 @@ flow:
     # java 需在 PATH（hap-sign-tool 是 jar；本机 Temurin 21 已在 PATH）
     - id: hvigor_clean_assemble       # ① 全量构建主包（本仓 hvigor 无 clean 任务，直接 assemble）
       cli:
-        cmd: [node, "D:/Huawei/DevEcoStudio/tools/hvigor/bin/hvigorw.js",
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hvigor",
               "--mode", "module", "-p", "product=default", assembleHap]
         cwd: "../.."
         timeout_s: 900
@@ -81,8 +82,8 @@ flow:
 
     - id: hvigor_ohostest_assemble    # ② 单测包构建（entry@ohosTest）
       cli:
-        cmd: [node, "D:/Huawei/DevEcoStudio/tools/hvigor/bin/hvigorw.js",
-              "--mode", module, "-p", "product=default", "-p", "module=entry@ohosTest", assembleHap]
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hvigor",
+              "--mode", "module", "-p", "product=default", "-p", "module=entry@ohosTest", assembleHap]
         cwd: "../.."
         timeout_s: 900
       assert:
@@ -91,7 +92,7 @@ flow:
 
     - id: hdc_install_app             # ③ 装机：主包（签名）
       cli:
-        cmd: ["D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe", "-t", "127.0.0.1:5555", install, "-r", "entry/build/default/outputs/default/entry-default-signed.hap"]
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hdc", "-t", "127.0.0.1:5557", install, "-r", "entry/build/default/outputs/default/entry-default-signed.hap"]
         cwd: "../.."
         timeout_s: 300
       assert:
@@ -99,21 +100,22 @@ flow:
 
     - id: hdc_install_test            # ④ 装机：单测包（签名）
       cli:
-        cmd: ["D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe", "-t", "127.0.0.1:5555", install, "-r", "entry/build/default/outputs/ohosTest/entry-ohosTest-signed.hap"]
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hdc", "-t", "127.0.0.1:5557", install, "-r", "entry/build/default/outputs/ohosTest/entry-ohosTest-signed.hap"]
         cwd: "../.."
         timeout_s: 300
       assert:
         - { status: 0 }
 
-    - id: aa_test_logic               # ⑤ 模拟器实跑单测（84 用例；加用例时同步改计数断言）
+    - id: aa_test_logic               # ⑤ 模拟器实跑单测（Logic.test.ets 86 用例；加用例时同步改计数断言）
       cli:
-        cmd: ["D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe", "-t", "127.0.0.1:5555", shell, aa, test, "-b", com.zhuolin.yunkai, "-m", entry_test,
+        cmd: ["python", "tests/fullflow/run_harmony.py", "hdc", "-t", "127.0.0.1:5557", shell, aa, test, "-b", com.zhuolin.yunkai, "-m", entry_test,
               "-s", unittest, OpenHarmonyTestRunner, "-s", class, logicTest]
         cwd: "../.."
         timeout_s: 600
       assert:
         - { status: 0 }
-        - { text_contains: "Tests run: 84, Failure: 0, Error: 0" }
+
+        - { text_contains: "Tests run: 86, Failure: 0, Error: 0" }
 
     # ─────────── 门2：界面层（AI 驱动模拟器；动作映射 goto→启动/切页、click→tap、
     # fill→uitest uiInput inputText、expect_visible→dumpLayout 找节点、text_contains→屏上文本）───────────
@@ -122,26 +124,24 @@ flow:
         - { action: goto, url: "app://launch" }         # force-stop + aa start EntryAbility
         - { action: expect_visible, target: "text=想聊点什么？" }
         - { action: expect_visible, target: "text=继续昨天的对话" }
-        - { action: expect_visible, target: "text=☰" }   # 左上角侧边栏钮
+        - { action: expect_visible, target: "左上角双横线侧边栏拉头" }
       # 断言：引导页为问候式（时段问候 + 三个 chips），无装饰图形、无旧版「问我任何问题」
 
-    - id: drawer_open_and_layout      # ⑦ ☰ → 抽屉结构
+    - id: drawer_open_and_layout      # ⑦ 拉头 → 抽屉结构
       ui:
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: expect_visible, target: "text=会话" }        # 标题（本轮由「会话与历史」改名）
-        - { action: expect_visible, target: "text=✕" }
         - { action: expect_visible, target: "text=＋ 新对话" }
         - { action: expect_visible, target: "text=⚙" }           # 无字设置钮
-        - { action: expect_visible, target: "text=长按可删除" }   # 标题行提示
-      # 断言：抽屉内不得出现「会话与历史」「历史轮次」「还没有讲解记录」「收起」；设置不得带文字
+      # 断言：抽屉内不得出现「会话与历史」「历史轮次」「还没有讲解记录」「收起」「✕」；设置不得带文字
 
     - id: drawer_dismiss_three_ways   # ⑧ 抽屉三条收起路径
       ui:
-        - { action: click, target: "左上角侧边栏钮 ☰" }
-        - { action: click, target: "抽屉头部右侧 ✕ 钮" }
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
+        - { action: click, target: "抽屉右缘外侧拉头钮" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "屏幕右侧非抽屉区域（面板外空白）" }
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "系统返回（uitest uiInput keyEvent Back）" }
         - { action: expect_visible, target: "text=想聊点什么？" }
       # 收起判据（内容级）：三条路径后抽屉面板均消失且**未退出应用**——
@@ -149,14 +149,14 @@ flow:
 
     - id: settings_theme_modes        # ⑨ 主题三档：深色即时生效 + 冷启动持久化 + 跟随系统
       ui:
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "抽屉内齿轮设置钮 ⚙" }
         - { action: expect_visible, target: "text=主题" }
         - { action: click, target: "主题档位「深色」" }
         - { action: expect_visible, target: "text=深色" }         # 档位高亮 + 整屏转暗（截图留证）
         - { action: goto, url: "app://restart" }                  # 冷启动：force-stop + aa start
         - { action: expect_visible, target: "text=想聊点什么？" }   # 系统为浅色时仍深色 = 读档生效
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "抽屉内齿轮设置钮 ⚙" }
         - { action: click, target: "主题档位「跟随系统」" }
       # 断言：深色档整屏转暗（与浅色截图对比）；冷启动后仍深色（系统为浅 → 只可能来自
@@ -164,7 +164,7 @@ flow:
 
     - id: skill_import_paste          # ⑩ 技能库粘贴导入（按钮文案已去 📋）
       ui:
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "抽屉内齿轮设置钮 ⚙" }
         - { action: click, target: "text=技能库" }
         - { action: click, target: "text=粘贴导入" }
@@ -177,14 +177,14 @@ flow:
       ui:
         - { action: goto, url: "app://chat" }
         - { action: fill, target: "聊天输入框", value: "用一句话回答：1+1等于几？" }
-        - { action: click, target: "text=发送" }
+        - { action: click, target: "text=↑" }
         - { action: expect_visible, target: "text=2" }
       # 内容级断言：回复须切题（含「2」）且不含自述失败文案（「出错了」「抱歉」「无法」等判 FAIL）
 
     - id: chat_eli5_canvas            # ⑫ @eli5 全链路（双模型切换 → HTML → 画布）
       ui:
         - { action: fill, target: "聊天输入框", value: "@eli5 讲讲黑洞是怎么形成的" }
-        - { action: click, target: "text=发送" }
+        - { action: click, target: "text=↑" }
         - { action: expect_visible, target: "text=画布 · 点此全屏查看" }
         - { action: click, target: "text=画布 · 点此全屏查看" }
         - { action: expect_visible, target: "text=画布" }
@@ -193,15 +193,14 @@ flow:
 
     - id: probe_bad_baseurl           # ⑬ 探针：错误 baseURL → 明确报错不崩溃
       ui:
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "抽屉内齿轮设置钮 ⚙" }
         - { action: fill, target: "API 地址输入框", value: "https://invalid.example.invalid/v1" }
         - { action: click, target: "text=保存" }
-        - { action: click, target: "返回钮 ‹" }
         - { action: fill, target: "聊天输入框", value: "你好" }
-        - { action: click, target: "text=发送" }
+        - { action: click, target: "text=↑" }
         - { action: expect_visible, target: "text=出错了" }
-        - { action: click, target: "左上角侧边栏钮 ☰" }
+        - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "抽屉内齿轮设置钮 ⚙" }
         - { action: fill, target: "API 地址输入框", value: "https://open.bigmodel.cn/api/paas/v4" }
         - { action: click, target: "text=保存" }

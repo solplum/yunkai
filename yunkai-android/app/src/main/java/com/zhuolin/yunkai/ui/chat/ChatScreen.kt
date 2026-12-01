@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -303,7 +304,11 @@ fun ChatScreen(embedded: Boolean = false, onOpenSettings: () -> Unit, onOpenCanv
                     item(key = "plan") { PlanCardHost(app.writePlanExecutor) }
                 }
                 // 引导态：无任何消息时
-                if (vm.msgs.isEmpty() && !vm.loading.value) {
+                val planState = app.writePlanExecutor.state.collectAsState().value
+                val hasVisiblePlan = planState != null &&
+                    planState !is com.zhuolin.yunkai.service.screen.WritePlanExecutor.PlanState.Done &&
+                    planState !is com.zhuolin.yunkai.service.screen.WritePlanExecutor.PlanState.Stopped
+                if (vm.msgs.isEmpty() && !vm.loading.value && !hasVisiblePlan) {
                     GuidePage(
                         onAsk = { q ->
                             vm.input.value = q

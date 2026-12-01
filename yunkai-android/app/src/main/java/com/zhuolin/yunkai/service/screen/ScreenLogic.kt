@@ -130,3 +130,44 @@ fun isActivityWindow(pkg: String, cls: String): Boolean {
     if (ACTIVITY_WINDOW_EXCLUDE.any { cls.contains(it) }) return false
     return ACTIVITY_WINDOW_MARKERS.any { cls.contains(it) }
 }
+
+// 写操作前敏感页与隐私黑名单纯逻辑评估（无 Android 依赖，ScreenLogicTest 直测）。
+// 与前台拦截协同防止云开自身界面/遮挡面板误伤敏感页判定或漏过黑名单应用。
+internal fun evaluateSensitiveAction(
+    action: WriteAction,
+    selfPkg: String,
+    foreground: Pair<String, List<ScreenNode>>?,
+    panelTargetPkg: String?,
+    userBlacklist: Set<String>,
+): String? {
+    if (action is WriteAction.Input && ScreenGuard.hasSensitive(action.text)) {
+        return "待输入文本命中敏感词"
+    }
+    if (action is WriteAction.Finished) return null
+    if (action is WriteAction.OpenApp) {
+        if (ScreenBlacklist.isBlocked(action.pkg, userBlacklist)) {
+            return "目标应用在隐私黑名单"
+        }
+        if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
+            return "当前应用在隐私黑名单"
+        }
+        if (foreground?.first == selfPkg) return null
+    }
+    if (foreground == null) return "读不到当前页面，保守视为敏感"
+    val fgPkg = foreground.first
+    if (fgPkg.isBlank()) return "读不到当前前台应用，保守视为敏感"
+    if (fgPkg == selfPkg) {
+        if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
+            return "当前应用在隐私黑名单"
+        }
+        return "当前页面被云开窗口遮挡，无法核验目标页面是否敏感"
+    }
+    if (ScreenBlacklist.isBlocked(fgPkg, userBlacklist)) {
+        return "当前应用在隐私黑名单"
+    }
+    val hit = foreground.second.firstOrNull { it.isPassword || ScreenGuard.hasSensitive(it.text) }
+    if (hit != null) {
+        return "当前页面命中敏感内容（${if (hit.isPassword) "密码框" else "敏感词"}）"
+    }
+    return null
+}

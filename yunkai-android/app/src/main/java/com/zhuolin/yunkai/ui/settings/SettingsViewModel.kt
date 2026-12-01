@@ -26,6 +26,7 @@ class SettingsViewModel(private val app: YunkaiApp) : ViewModel() {
     var maxSteps: MutableState<Int> = mutableStateOf(ConfigStore.MAX_STEPS_DEFAULT)
     var modelOptions: MutableState<List<String>> = mutableStateOf(emptyList())
     var fetchingModels: MutableState<Boolean> = mutableStateOf(false)
+    private var loadedLongModel: String = "glm-4.7"
 
     init {
         viewModelScope.launch {
@@ -33,6 +34,7 @@ class SettingsViewModel(private val app: YunkaiApp) : ViewModel() {
             baseUrl.value = cfg.baseUrl
             apiKey.value = cfg.apiKey
             model.value = cfg.model
+            loadedLongModel = cfg.longModel.ifEmpty { "glm-4.7" }
             autoRoute.value = cfg.autoRoute
             searchProvider.value = cfg.searchProvider
             searchApiKey.value = cfg.searchApiKey
@@ -46,6 +48,7 @@ class SettingsViewModel(private val app: YunkaiApp) : ViewModel() {
         c.baseUrl = baseUrl.value.trim()
         c.apiKey = apiKey.value.trim()
         c.model = model.value.trim()
+        c.longModel = loadedLongModel
         c.autoRoute = autoRoute.value
         c.searchProvider = searchProvider.value
         c.searchApiKey = searchApiKey.value.trim()

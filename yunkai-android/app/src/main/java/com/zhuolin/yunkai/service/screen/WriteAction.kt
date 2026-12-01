@@ -80,3 +80,7 @@ fun WriteAction.validate(boundW: Int, boundH: Int): String? = when (this) {
     is WriteAction.OpenApp -> if (pkg.isNotEmpty()) null else "open_app 缺少包名"
     else -> null
 }
+
+// The application inserts the sole launch step from the declared target package.
+internal fun modelPlanAction(obj: JsonObject): WriteAction? =
+    WriteAction.fromObj(obj)?.takeUnless { it is WriteAction.OpenApp }

@@ -1,5 +1,8 @@
 package com.zhuolin.yunkai
 
+import com.zhuolin.yunkai.memory.InMemoryMemoryStore
+import com.zhuolin.yunkai.memory.MemoryTools
+import com.zhuolin.yunkai.memory.createMemoryTools
 import com.zhuolin.yunkai.model.AgentSkill
 import com.zhuolin.yunkai.model.AppConfig
 import com.zhuolin.yunkai.model.ChatMsg
@@ -349,5 +352,59 @@ class AgentLoopTest {
             })
         assertTrue(sys.contains("调用 use_skill 工具（name 填"))
         assertTrue(toolNames.contains("use_skill"))
+    }
+
+    // ===== 非画布技能（狗头军师等）保留忆枢记忆工具与记忆段 =====
+
+    private val counselor = AgentSkill(id = 2, name = "狗头军师", description = "恋爱军师与情绪支持", content = "先接住情绪，再分清事实")
+    private val htmlSkill = AgentSkill(id = 3, name = "科普卡片", description = "自定义HTML", content = "输出 <!DOCTYPE html><html></html>")
+
+    @Test
+    fun `非画布技能直接注入保留记忆工具与记忆段且不切长文模型`() = runTest {
+        val mem = InMemoryMemoryStore()
+        var sys = ""
+        var toolNames: List<String> = emptyList()
+        var usedModel = ""
+        AgentLoop.run(cfg(), repo(counselor), emptyList(), "帮我分析下聊天", counselor, {},
+            extraTools = createMemoryTools(mem) { "strict" },
+            memory = mem,
+            fakeChat = { ms, ts, model ->
+                sys = ms[0].content
+                toolNames = ts?.mapNotNull { it.function?.name } ?: emptyList()
+                usedModel = model
+                OpenAiMessage("先接住情绪")
+            })
+        assertTrue(sys.contains("[记忆系统说明]"))
+        assertTrue(sys.contains("先接住情绪，再分清事实"))
+        assertTrue(!toolNames.contains("use_skill"))
+        MemoryTools.ALL_NAMES.forEach { assertTrue("应保留记忆工具 $it", it in toolNames) }
+        assertEquals("glm-5.3-flash", usedModel)
+    }
+
+    @Test
+    fun `非画布技能经 use_skill 路由保留记忆工具而 HTML 技能进入长文隔离`() = runTest {
+        val mem = InMemoryMemoryStore()
+        var calls = 0
+        val toolsPerCall = mutableListOf<List<String>>()
+        val models = mutableListOf<String>()
+        AgentLoop.run(cfg(), repo(counselor, htmlSkill), emptyList(), "分析一下", null, {},
+            extraTools = createMemoryTools(mem) { "strict" },
+            memory = mem,
+            fakeChat = { _, ts, model ->
+                calls++
+                toolsPerCall.add(ts?.mapNotNull { it.function?.name } ?: emptyList())
+                models.add(model)
+                when (calls) {
+                    1 -> OpenAiMessage("", listOf(toolCall("use_skill", """{"name":"狗头军师"}""")))
+                    2 -> OpenAiMessage("", listOf(toolCall("use_skill", """{"name":"科普卡片"}""", id = "call_2")))
+                    else -> OpenAiMessage("<!DOCTYPE html><html></html>")
+                }
+            })
+        // 调用狗头军师后：仍用主模型且保留记忆工具
+        assertEquals("glm-5.3-flash", models[1])
+        MemoryTools.ALL_NAMES.forEach { assertTrue(it in toolsPerCall[1]) }
+        // 调用 HTML 画布技能后：切长文模型并撤除记忆工具
+        assertEquals("glm-4.7", models[2])
+        MemoryTools.ALL_NAMES.forEach { assertTrue(it !in toolsPerCall[2]) }
     }
 }

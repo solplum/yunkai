@@ -68,12 +68,15 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
         is WritePlanExecutor.PlanState.Executing -> st.index
         is WritePlanExecutor.PlanState.SensitivePaused -> st.index
         is WritePlanExecutor.PlanState.SendConfirmPaused -> st.index
+        is WritePlanExecutor.PlanState.WaitingForTarget -> st.index
         else -> -1
     }
     val status = when (st) {
         is WritePlanExecutor.PlanState.Executing -> "执行中 ${st.index + 1}/${labels.size}"
-        is WritePlanExecutor.PlanState.SensitivePaused ->
-            if (pauseReason.isNotEmpty()) "敏感暂停：$pauseReason" else "敏感暂停：当前页面命中敏感内容"
+        is WritePlanExecutor.PlanState.SensitivePaused -> {
+            val reason = pauseReason.ifEmpty { exec.lastPauseReason }
+            if (reason.isNotEmpty()) "敏感暂停：$reason" else "敏感暂停：当前页面命中敏感内容"
+        }
         // 安全审计（run-1 F-3）：确认门直显该步真实动作（输入动作连注入文本一起亮出）——确认绑定参数本身
         is WritePlanExecutor.PlanState.SendConfirmPaused -> {
             val desc = when (val a = exec.lastActions.getOrNull(st.index)) {
@@ -84,6 +87,9 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
             }
             "等待确认：第 ${st.index + 1} 步 $desc"
         }
+        is WritePlanExecutor.PlanState.WaitingForTarget -> "已确认，请手动切回目标应用；切回后继续，60 秒内未切回则停止。"
+        is WritePlanExecutor.PlanState.Unknown -> st.reason
+        is WritePlanExecutor.PlanState.TargetChanged -> st.reason
         else -> ""
     }
 
@@ -107,7 +113,7 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
             Text(meta, fontSize = 12.sp, color = glass.textMid, maxLines = 2)
         }
         for (i in labels.indices) {
-            val failed = (echoCount[i] ?: 0) >= 2
+            val failed = i in exec.failedSteps || (echoCount[i] ?: 0) >= 2
             val mark = when {
                 failed -> "✗"
                 current >= 0 && i < current -> "✓"
@@ -144,6 +150,15 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             when (st) {
+                is WritePlanExecutor.PlanState.WaitingForTarget -> {
+                    PlanBtn("停止", false) { exec.cancel(planId) }
+                }
+                is WritePlanExecutor.PlanState.Unknown -> {
+                    PlanBtn("已核实，允许继续", true) { exec.acknowledgeUnknown(planId) }
+                }
+                is WritePlanExecutor.PlanState.TargetChanged -> {
+                    PlanBtn("已核实，允许继续", true) { exec.acknowledgeTargetChanged(planId) }
+                }
                 is WritePlanExecutor.PlanState.SensitivePaused -> {
                     PlanBtn("继续", true) { exec.approve(planId) }
                     PlanBtn("取消", false) { exec.cancel(planId) }

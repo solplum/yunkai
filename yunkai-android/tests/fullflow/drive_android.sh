@@ -16,17 +16,38 @@
 #  3) 多行文本 = 逐行 broadcast + `input keyevent 66`(ENTER)
 #  4) `uiautomator dump` **会漏长文本节点**（长回答整段不出现）、Toast 也不在树里 → 内容级断言看截图，机制证据看 logcat
 #  5) 屏幕操作前先 keyevent 224 唤醒；打字后 IME 遮挡底部按钮时先 keyevent 4 收键盘（脚本内 hide_ime 已判 mInputShown）
-export MSYS_NO_PATHCONV=1
-ADB="/d/Android/Sdk/platform-tools/adb.exe -s ${ANDROID_SERIAL:-emulator-5554}"   # 串号随模拟器实例变（本机重开为 5554）；可用 ANDROID_SERIAL 覆盖
+if [ -n "${ADB_BIN:-}" ]; then
+  ADB_CMD="$ADB_BIN"
+elif command -v adb >/dev/null 2>&1; then
+  ADB_CMD="adb"
+elif [ -f "$HOME/Library/Android/sdk/platform-tools/adb" ]; then
+  ADB_CMD="$HOME/Library/Android/sdk/platform-tools/adb"
+elif [ -f "$HOME/android-sdk/platform-tools/adb" ]; then
+  ADB_CMD="$HOME/android-sdk/platform-tools/adb"
+elif [ -f "/opt/homebrew/bin/adb" ]; then
+  ADB_CMD="/opt/homebrew/bin/adb"
+elif [ -f "/d/Android/Sdk/platform-tools/adb.exe" ]; then
+  ADB_CMD="/d/Android/Sdk/platform-tools/adb.exe"
+else
+  ADB_CMD="adb"
+fi
+ADB="$ADB_CMD -s ${ANDROID_SERIAL:-emulator-5554}"
 PKG="com.zhuolin.yunkai"
 
-EV_WIN="${1:?用法: bash drive_android.sh <证据目录> <步骤...>}"
+EV_ARG="${1:?用法: bash drive_android.sh <证据目录> <步骤...>}"
 shift
-EV="$(printf '%s' "$EV_WIN" | tr '/' '\\')"
-EV_LOCAL="$(printf '%s' "$EV_WIN" | sed 's|^\([A-Za-z]\):|/\L\1|' | tr '\\' '/')"
-DUMP_WIN="$(printf '%s' "$EV_WIN" | tr '/' '\\')\\_dump.json"   # 设备侧 dump 落盘位（Windows 反斜杠：adb/hdc file recv 才认）
+if [[ "$OSTYPE" == "msys"* ]] || [[ "$OSTYPE" == "cygwin"* ]] || [[ "$OSTYPE" == "win32"* ]]; then
+  EV_WIN="$(printf '%s' "$EV_ARG" | tr '/' '\\')"
+  EV_LOCAL="$(printf '%s' "$EV_ARG" | sed 's|^\([A-Za-z]\):|/\L\1|' | tr '\\' '/')"
+  DUMP_WIN="${EV_WIN}\\_dump.json"
+else
+  EV_WIN="$EV_ARG"
+  EV_LOCAL="$EV_ARG"
+  DUMP_WIN="${EV_LOCAL}/_dump.json"
+fi
 DUMP="$DUMP_WIN"
 mkdir -p "$EV_LOCAL"
+
 
 tap() { $ADB shell input tap "$1" "$2" >/dev/null 2>&1; sleep 2; }
 wake() { $ADB shell input keyevent 224 >/dev/null 2>&1; sleep 0.5; }

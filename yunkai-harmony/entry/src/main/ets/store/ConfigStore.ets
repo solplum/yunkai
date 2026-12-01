@@ -13,7 +13,8 @@ export class ConfigStore {
     c.longModel = (await p.get('longModel', 'glm-4.7')) as string;
     c.autoRoute = (await p.get('autoRoute', true)) as boolean;
     c.searchMode = (await p.get('searchMode', 'auto')) as string;
-    c.searchProvider = (await p.get('searchProvider', 'bing')) as string;
+    const sp = (await p.get('searchProvider', 'bing')) as string;
+    c.searchProvider = sp === 'deepseek' ? 'deepseek' : 'bing';
     c.searchApiKey = (await p.get('searchApiKey', '')) as string;
     // 忆枢：隐私挡位（strict|standard|free，未知回退 strict）+ 任务步数三档（10/25/50，非法收敛 25）
     c.memoryGear = (await p.get('memoryGear', 'strict')) as string;

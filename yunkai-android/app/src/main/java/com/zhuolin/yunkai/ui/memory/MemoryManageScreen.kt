@@ -122,10 +122,10 @@ class MemoryManageViewModel(private val app: YunkaiApp) : ViewModel() {
         }
     }
 
-    // persona 重置种子：写回 AGENT_SYSTEM 原文（与 AgentLoop 播种同一常量，协议 §4.1）
+    // persona 重置种子：写回 DEFAULT_PERSONA_SEED（与 AgentLoop 播种同一短种子，≤600 字）
     fun resetPersonaSeed(context: android.content.Context) {
         viewModelScope.launch {
-            app.memoryStore.putCoreBlock(MemoryStore.BLOCK_PERSONA, AgentLoop.AGENT_SYSTEM)
+            app.memoryStore.putCoreBlock(MemoryStore.BLOCK_PERSONA, AgentLoop.DEFAULT_PERSONA_SEED)
             toast(context, "已重置为初始种子")
             refresh()
         }

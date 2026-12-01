@@ -202,7 +202,7 @@ private suspend fun ChatViewModel.startGeneration(
                     flushThinking(acc)
                 }
             },
-            extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools() +
+            extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools(gen) +
                 com.zhuolin.yunkai.memory.createMemoryTools(app.memoryStore) {
                     app.configStore.load().memoryGear
                 },

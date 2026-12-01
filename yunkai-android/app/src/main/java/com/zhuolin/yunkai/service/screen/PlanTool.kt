@@ -19,7 +19,7 @@ import kotlinx.serialization.json.put
 // 超时（用户长时间不理会）按「用户未确认」收敛：取消计划并返回，避免模型以为已终止而计划仍在执行。
 // 失败自愈闭环：某步重试仍失败 → 计划带原因收敛 Stopped → 结果回传模型 → 模型调整后重提
 // （低危新计划免确认直接执行）；实例内计数防同一轮无限重提（每次 send 重建工具表=实例即本轮）。
-class PlanTool(private val app: YunkaiApp) : AgentTool() {
+class PlanTool(private val app: YunkaiApp, private val isRoundCancelled: () -> Boolean = { false }) : AgentTool() {
     override val name = "propose_plan"
     override val description = "提交写操作计划并自动执行。参数 plan 为动作数组" +
         "（type: tap/swipe/input/back/home/finished；tap 带 x,y（用 read_screen 快照坐标）；" +
@@ -31,7 +31,7 @@ class PlanTool(private val app: YunkaiApp) : AgentTool() {
         "打扰程度由用户设置决定：完全访问=全部自动执行；AI 自审（默认）=你标记的动作与敏感操作暂停等确认；" +
         "事事过问=所有输入动作都暂停。敏感页始终自动急停（完全访问除外）。" +
         "计划提交后不要重复提交，等待本工具结果；某步彻底失败时计划中止并在结果里给出原因，" +
-        "此时可调整计划重新提交（同一轮最多重提 2 次，超限会被拒绝）。"
+        "明确未开始时可调整计划重提；结果未知时必须等待用户核实，不能自行重提。"
     override val parametersJson =
         """{"type":"object","properties":{"summary":{"type":"string","description":"计划的一句话目的"},"target_pkg":{"type":"string","description":"计划将要操作的目标应用包名（从对话上下文判断）"},"plan":{"type":"array","items":{"type":"object","properties":{"confirm":{"type":"boolean","description":"标记该动作需用户确认（仅危险动作）"}}}}},"required":["summary","target_pkg","plan"]}"""
 
@@ -81,7 +81,7 @@ class PlanTool(private val app: YunkaiApp) : AgentTool() {
         labels.add("打开目标应用")
         for (i in arr.indices) {
             val item = arr[i] as? JsonObject ?: return BuiltinTools.err("plan 第 ${i + 1} 项不是对象。$schemaHint")
-            val action = WriteAction.fromObj(item)
+            val action = modelPlanAction(item)
                 ?: return BuiltinTools.err("plan 第 ${i + 1} 项非法（type 或字段有误）。$schemaHint")
             action.validate(dm.widthPixels, dm.heightPixels)?.let {
                 return BuiltinTools.err("plan 第 ${i + 1} 项非法：$it。$schemaHint")
@@ -100,54 +100,78 @@ class PlanTool(private val app: YunkaiApp) : AgentTool() {
         }
 
         val exec = app.writePlanExecutor
-        val planId = "p" + System.currentTimeMillis()
-        // 观测打点：计划内容逐动作可见（tap 坐标/输入文本），链路排查必备
-        android.util.Log.i("yunkai", "plan#$submits submit: " + actions.mapIndexed { idx, a ->
-            "[$idx]$a"
-        }.joinToString(" → ") + " confirm=$modelConfirm mode=$mode")
+        val planId = "p" + java.util.UUID.randomUUID().toString()
+        android.util.Log.i("yunkai", "plan#$submits submit: ${actions.size} actions, mode=$mode")
+        if (isRoundCancelled()) return BuiltinTools.err("本轮已取消，未提交计划")
         if (!exec.submit(planId, actions, labels, sensitiveHint = false, summary = summary,
-                targetPkg = targetPkg, mode = mode, modelConfirm = modelConfirm)) {
-            return BuiltinTools.err("已有写操作计划在进行中，请等它结束（或等用户取消）后再提交")
+                targetPkg = targetPkg, mode = mode, modelConfirm = modelConfirm,
+                isRoundCancelled = isRoundCancelled)) {
+            return BuiltinTools.err("已有计划在执行或结果尚未核实，请查看计划卡后再操作")
         }
 
-        // 预测会暂停才把云开拉回前台：用户要看到确认按钮，否则停在目标 app 里看不到卡只能等超时。
-        // 完全访问档永不暂停也就永不拉前台——这是「别频繁跳回云开界面」的主开关。
-        if (predictPause(mode, actions, modelConfirm)) {
-            bringToForeground()
-        }
-
+        try {
         // 挂起等终态：计划卡在屏幕上推进状态机；执行中真撞上暂停（如中途进敏感页）
         // 同样要把云开带到前台，否则用户看不到暂停原因只能干等超时
         val deadline = System.currentTimeMillis() + TIMEOUT_MS
         var last = exec.state.value
         var wasPaused = false
         while (true) {
+            if (isRoundCancelled()) {
+                exec.cancel(planId)
+                return "{\"plan_status\":\"unknown\",\"reason\":\"本轮已取消，已请求停止计划；当前动作可能仍在执行，请核实结果，勿重复操作\"}"
+            }
+            if (exec.lastPlanId != planId) {
+                return "{\"plan_status\":\"unknown\",\"reason\":\"无法确认本计划状态，请核实结果，勿重复操作\"}"
+            }
             val s = exec.state.value
+            if (exec.lastPlanId != planId) {
+                return "{\"plan_status\":\"unknown\",\"reason\":\"无法确认本计划状态，请核实结果，勿重复操作\"}"
+            }
             if (s != null) last = s
-            if (s is WritePlanExecutor.PlanState.Done || s is WritePlanExecutor.PlanState.Stopped) break
+            if (s is WritePlanExecutor.PlanState.Done || s is WritePlanExecutor.PlanState.Stopped ||
+                s is WritePlanExecutor.PlanState.Unknown || s is WritePlanExecutor.PlanState.TargetChanged) break
             val paused = s is WritePlanExecutor.PlanState.SensitivePaused ||
                 s is WritePlanExecutor.PlanState.SendConfirmPaused
             if (paused && !wasPaused) bringToForeground()
             wasPaused = paused
             if (System.currentTimeMillis() >= deadline) {
-                // 超时取消计划，"已终止"才不是空话（否则模型以为结束、计划仍在执行）。
-                // 归因看当时卡在哪：Paused 态才是「等确认超时」；否则是执行本身超时
-                //（完全访问档无确认点，归因错了会把模型自愈带偏——审查 W2 收口）
+                // 取消请求不会中断正在执行的动作，超时不能宣称计划已停止。
                 exec.cancel(planId)
                 val waiting = s is WritePlanExecutor.PlanState.SensitivePaused ||
                     s is WritePlanExecutor.PlanState.SendConfirmPaused
-                return "{\"plan_stopped\":true,\"reason\":\"" +
-                    (if (waiting) "等待用户确认超时，计划已取消" else "计划执行超时，已取消") + "\"}"
+                return "{\"plan_status\":\"unknown\",\"reason\":\"" +
+                    (if (waiting) "等待用户确认超时" else "计划执行超时") +
+                    "，已尝试停止；计划可能已结束或当前动作仍在执行，请核实结果，勿重复操作\"}"
             }
             delay(POLL_MS)
         }
         return when (val s = last) {
-            is WritePlanExecutor.PlanState.Done -> "{\"plan_done\":true,\"executed\":${s.executed}}"
+            is WritePlanExecutor.PlanState.Done -> buildJsonObject {
+                put("plan_done", true)
+                put("executed", s.executed)
+                put("result_verified", false)
+                put("note", "动作步骤已执行，目标页面效果仍需读取确认。")
+            }.toString()
+            is WritePlanExecutor.PlanState.TargetChanged -> buildJsonObject {
+                put("plan_stopped", true)
+                put("requires_user_review", true)
+                put("executed", s.executed)
+                put("reason", s.reason)
+            }.toString()
+            is WritePlanExecutor.PlanState.Unknown -> buildJsonObject {
+                put("plan_status", "unknown")
+                put("executed", s.executed)
+                put("reason", s.reason)
+            }.toString()
             is WritePlanExecutor.PlanState.Stopped ->
                 if (s.reason.isNotEmpty()) stoppedJson(s.executed, s.reason)
                 else "{\"plan_stopped\":true,\"executed\":${s.executed}}"
             // 理论上不可达（循环只在 Done/Stopped/超时退出），兜底按「未走完」收敛
-            else -> "{\"plan_stopped\":true,\"reason\":\"计划未正常收敛，已取消\"}"
+            else -> "{\"reason\":\"计划状态未知，请核实结果后再操作\"}"
+        }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            exec.cancel(planId)
+            throw e
         }
     }
 

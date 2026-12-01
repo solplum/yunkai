@@ -16,17 +16,35 @@
 #  5) 息屏时 dump 全是锁屏节点、截图全黑 → 先 `power-shell wakeup` + `setmode 602`
 #  6) 首启慢：`aa start` 回 successfully 不代表可见，要等 8-10s
 #  7) hdc 不在 PATH；本地路径给 hdc 一律 Windows 反斜杠（MSYS_NO_PATHCONV 下 `/tmp` 会被当设备路径）
-export MSYS_NO_PATHCONV=1
-HDC="D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
+if [ -n "${HDC_BIN:-}" ]; then
+  HDC="$HDC_BIN"
+elif command -v hdc >/dev/null 2>&1; then
+  HDC="hdc"
+elif [ -f "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc" ]; then
+  HDC="/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc"
+elif [ -f "$HOME/Library/Huawei/Sdk/openharmony/toolchains/hdc" ]; then
+  HDC="$HOME/Library/Huawei/Sdk/openharmony/toolchains/hdc"
+elif [ -f "D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe" ]; then
+  HDC="D:/Huawei/DevEcoStudio/sdk/default/openharmony/toolchains/hdc.exe"
+else
+  HDC="hdc"
+fi
 BUNDLE="com.zhuolin.yunkai"
 
-EV_WIN="${1:?用法: bash drive_harmony.sh <证据目录> <步骤...>}"
+EV_ARG="${1:?用法: bash drive_harmony.sh <证据目录> <步骤...>}"
 shift
-EV="$(printf '%s' "$EV_WIN" | tr '/' '\\')"
-EV_LOCAL="$(printf '%s' "$EV_WIN" | sed 's|^\([A-Za-z]\):|/\L\1|' | tr '\\' '/')"
-DUMP_WIN="$(printf '%s' "$EV_WIN" | tr '/' '\\')\\_dump.json"   # 设备侧 dump 落盘位（Windows 反斜杠：adb/hdc file recv 才认）
+if [[ "$OSTYPE" == "msys"* ]] || [[ "$OSTYPE" == "cygwin"* ]] || [[ "$OSTYPE" == "win32"* ]]; then
+  EV_WIN="$(printf '%s' "$EV_ARG" | tr '/' '\\')"
+  EV_LOCAL="$(printf '%s' "$EV_ARG" | sed 's|^\([A-Za-z]\):|/\L\1|' | tr '\\' '/')"
+  DUMP_WIN="${EV_WIN}\\_dump.json"
+else
+  EV_WIN="$EV_ARG"
+  EV_LOCAL="$EV_ARG"
+  DUMP_WIN="${EV_LOCAL}/_dump.json"
+fi
 DUMP="$DUMP_WIN"
 mkdir -p "$EV_LOCAL"
+
 
 tap() { "$HDC" shell uitest uiInput click "$1" "$2" >/dev/null 2>&1; sleep 2.5; }
 key() { "$HDC" shell uitest uiInput keyEvent "$1" >/dev/null 2>&1; sleep 2; }

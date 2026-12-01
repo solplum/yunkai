@@ -91,20 +91,20 @@ export default function logicTest() {
     it('router_auto_zhipu_fallback_builtin', 0, () => {
       const c = new AppConfig();
       c.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
-      c.searchProvider = 'bocha';
+      c.searchProvider = 'deepseek';
       expect(SearchRouter.resolve(c) === 0).assertTrue();
     });
     it('router_auto_external_without_zhipu', 0, () => {
       const c = new AppConfig();
       c.baseUrl = 'https://api.deepseek.com/v1';
-      c.searchProvider = 'bocha';
+      c.searchProvider = 'deepseek';
       c.searchApiKey = 'sk-x';
       expect(SearchRouter.resolve(c) === 1).assertTrue();
     });
     it('router_auto_none_without_key', 0, () => {
       const c = new AppConfig();
       c.baseUrl = 'https://api.deepseek.com/v1';
-      c.searchProvider = 'bocha';
+      c.searchProvider = 'deepseek';
       expect(SearchRouter.resolve(c) === 2).assertTrue();
     });
     it('request_body_plain', 0, () => {
@@ -147,17 +147,20 @@ export default function logicTest() {
       expect(m.content === '纯文本').assertTrue();
       expect(m.tool_calls === undefined).assertTrue();
     });
-    it('parse_bocha_hits', 0, () => {
-      const j = '{"code":200,"data":{"webPages":{"value":[{"name":"安全电压","url":"https://a.b","summary":"36V以下"},{"name":"t2","url":"https://c.d","snippet":"snip"}]}}}';
-      const hits = SearchClient.parseBocha(j);
+    it('parse_deepseek_hits', 0, () => {
+      const j = '{"results":[{"title":"安全电压","url":"https://a.b","summary":"36V以下"},{"title":"t2","url":"https://c.d","snippet":"snip"}]}';
+      const hits = SearchClient.parseDeepSeek(j);
       expect(hits.length === 2).assertTrue();
       expect(hits[0].snippet === '36V以下').assertTrue();
+      expect(hits[1].snippet === 'snip').assertTrue();
     });
-    it('parse_tavily_hits', 0, () => {
-      const j = '{"results":[{"title":"安全电压","url":"https://a.b","content":"36V以下"},{"title":"t2","url":"https://c.d","content":"x"}]}';
-      const hits = SearchClient.parseTavily(j);
-      expect(hits.length === 2).assertTrue();
-      expect(hits[0].title === '安全电压').assertTrue();
+    it('parse_deepseek_truncates_800', 0, () => {
+      let long = '';
+      for (let i = 0; i < 1000; i++) { long += '长'; }
+      const j = `{"results":[{"title":"安全电压","url":"https://a.b","summary":"${long}"}]}`;
+      const hits = SearchClient.parseDeepSeek(j);
+      expect(hits.length === 1).assertTrue();
+      expect(hits[0].snippet.length === 800).assertTrue();
     });
     it('parse_bing_hits', 0, () => {
       const html = '<li class="b_algo"><h2 class=""><a target="_blank" href="https://baike.baidu.com/item/x" h="ID=SERP"><strong>安全电压</strong>_百度百科</a></h2><div class="b_caption"><p class="b_lineclamp2">安全电压是指不致使人直接致死或致残的电压&#0183;一般36V&ensp;以下</p></div></li><li class="b_algo"><h2><a href="https://zhihu.com/p/1">知乎讨论</a></h2><div><p>另一种说法</p></div></li>';
@@ -293,16 +296,16 @@ export default function logicTest() {
       expect(out.includes('"error"')).assertTrue();
     });
     it('web_search_guides_when_key_missing', 0, async () => {
-      // bocha/tavily 且 key 为空：返回引导性文案（含设置页/免key提示），不发裸 401 error
+      // deepseek 且 key 为空：返回引导性文案（含设置页/免key提示），不发裸 401 error
       const ctx = AbilityDelegatorRegistry.getAbilityDelegator().getAppContext().getApplicationContext();
       const cfg = new AppConfig();
-      cfg.searchProvider = 'bocha';
+      cfg.searchProvider = 'deepseek';
       cfg.searchApiKey = '';
       const tools = BuiltinTools.createAll(ctx, cfg, null);
       let ws: AgentTool | null = null;
       for (const t of tools) { if (t.name === 'web_search') { ws = t; } }
       const out = await ws!.execute('{"query":"AI"}');
-      expect(out.includes('搜索密钥')).assertTrue();
+      expect(out.includes('DeepSeek 密钥')).assertTrue();
       expect(out.includes('必应')).assertTrue();
       // bing 免 key 轨不受密钥引导影响（走真实网络仅断言非引导文案路径，0 hits 也只是普通文本）
       const cfgBing = new AppConfig();
@@ -311,7 +314,28 @@ export default function logicTest() {
       let wsBing: AgentTool | null = null;
       for (const t of toolsBing) { if (t.name === 'web_search') { wsBing = t; } }
       const outBing = await wsBing!.execute('{"query":"x"}');
-      expect(outBing.includes('未配置搜索密钥')).assertFalse();
+      expect(outBing.includes('未配置 DeepSeek 密钥')).assertFalse();
+    });
+    it('web_search_guides_proxy_when_thirdparty_baseurl', 0, async () => {
+      const ctx = AbilityDelegatorRegistry.getAbilityDelegator().getAppContext().getApplicationContext();
+      const cfg = new AppConfig();
+      cfg.baseUrl = 'https://api.siliconflow.cn/v1';
+      cfg.apiKey = 'sk-sf';
+      cfg.searchProvider = 'deepseek';
+      cfg.searchApiKey = '';
+      const tools = BuiltinTools.createAll(ctx, cfg, null);
+      let ws: AgentTool | null = null;
+      for (const t of tools) { if (t.name === 'web_search') { ws = t; } }
+      const out = await ws!.execute('{"query":"AI"}');
+      expect(out.includes('第三方代理')).assertTrue();
+    });
+    it('parse_deepseek_prefers_summary_and_supports_long_text', 0, () => {
+      const jsonStr = '{"results":[{"title":"DeepSeek","url":"https://www.deepseek.com","snippet":"短摘要","summary":"长摘要内容，提供深度上下文细节。"}]}';
+      const hits = SearchClient.parseDeepSeek(jsonStr);
+      expect(hits.length === 1).assertTrue();
+      expect(hits[0].title === 'DeepSeek').assertTrue();
+      expect(hits[0].url === 'https://www.deepseek.com').assertTrue();
+      expect(hits[0].snippet === '长摘要内容，提供深度上下文细节。').assertTrue();
     });
     it('loop_executes_tool_then_answers', 0, async () => {
       // fake：第1轮回 tool_calls(web_search)，第2轮回文本答案

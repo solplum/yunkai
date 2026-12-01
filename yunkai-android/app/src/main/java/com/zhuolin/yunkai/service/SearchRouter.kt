@@ -9,7 +9,8 @@ import com.zhuolin.yunkai.model.NetMode
 // 外部轨道可用性 = 有搜索 key，或 provider=bing（爬取免 key）
 object SearchRouter {
     private fun externalAvailable(cfg: AppConfig): Boolean =
-        cfg.searchApiKey.isNotEmpty() || cfg.searchProvider == "bing"
+        cfg.searchProvider == "bing" ||
+            (cfg.searchProvider == "deepseek" && SearchClient.resolveDeepSeekKey(cfg).isNotEmpty())
 
     fun resolve(cfg: AppConfig): NetMode {
         if (cfg.searchMode == "builtin") return NetMode.BUILTIN

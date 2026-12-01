@@ -19,7 +19,10 @@ import kotlinx.coroutines.withContext
 // 不落盘、load 恒回默认 'auto'，语义与鸿蒙版键缺失路径一致。
 private val Context.dataStore by preferencesDataStore(name = "yunkai_cfg")
 
-class ConfigStore(private val ctx: Context) {
+class ConfigStore(
+    private val ctx: Context,
+    private val cipher: SecretCipher = AndroidKeyStoreSecrets.cipher,
+) {
     // 所有写入统一走这里：NonCancellable 保证即使调用方协程被取消（如设置页即时写入挂在
     // rememberCoroutineScope 上，退出页面即取消 scope），写入也完整落盘——
     // 即时写入被静默丢弃是实测过的真 bug（拨开关后立刻退出=设置回退）
@@ -29,14 +32,30 @@ class ConfigStore(private val ctx: Context) {
 
     suspend fun load(): AppConfig {
         val p = ctx.dataStore.data.first()
+        val (apiKey, migrateApi) = decodeStoredSecret(p[K_API_KEY], cipher)
+        val (searchKey, migrateSearch) = decodeStoredSecret(p[K_SEARCH_KEY], cipher)
+        if (migrateApi || migrateSearch) {
+            runCatching {
+                editStore { m ->
+                    val curApi = m[K_API_KEY]
+                    if (!curApi.isNullOrEmpty() && !cipher.isEncrypted(curApi)) {
+                        m[K_API_KEY] = cipher.encrypt(curApi)
+                    }
+                    val curSearch = m[K_SEARCH_KEY]
+                    if (!curSearch.isNullOrEmpty() && !cipher.isEncrypted(curSearch)) {
+                        m[K_SEARCH_KEY] = cipher.encrypt(curSearch)
+                    }
+                }
+            }
+        }
         return AppConfig(
             baseUrl = p[K_BASE_URL] ?: "",
-            apiKey = p[K_API_KEY] ?: "",
+            apiKey = apiKey,
             model = p[K_MODEL] ?: "",
             longModel = p[K_LONG_MODEL] ?: "glm-4.7",
             autoRoute = p[K_AUTO_ROUTE] ?: true,
-            searchProvider = p[K_SEARCH_PROVIDER] ?: "bing",
-            searchApiKey = p[K_SEARCH_KEY] ?: "",
+            searchProvider = sanitizeSearchProvider(p[K_SEARCH_PROVIDER]),
+            searchApiKey = searchKey,
             // 忆枢隐私挡位（协议 §2 PRIVACY_GEAR_DEFAULT）：默认 strict，未匹配值由
             // PrivacyGate.Gear.fromWire 在使用点回退 strict，这里原样存取（M1c 进设置 UI）
             memoryGear = p[K_MEMORY_GEAR] ?: PRIVACY_GEAR_DEFAULT,
@@ -48,12 +67,12 @@ class ConfigStore(private val ctx: Context) {
     suspend fun save(cfg: AppConfig) {
         editStore { p ->
             p[K_BASE_URL] = cfg.baseUrl
-            p[K_API_KEY] = cfg.apiKey
+            p[K_API_KEY] = if (cfg.apiKey.isEmpty()) "" else cipher.encrypt(cfg.apiKey)
             p[K_MODEL] = cfg.model
             p[K_LONG_MODEL] = cfg.longModel
             p[K_AUTO_ROUTE] = cfg.autoRoute
             p[K_SEARCH_PROVIDER] = cfg.searchProvider
-            p[K_SEARCH_KEY] = cfg.searchApiKey
+            p[K_SEARCH_KEY] = if (cfg.searchApiKey.isEmpty()) "" else cipher.encrypt(cfg.searchApiKey)
             p[K_MEMORY_GEAR] = cfg.memoryGear
             p[K_MAX_STEPS] = cfg.maxSteps
         }
@@ -222,6 +241,9 @@ class ConfigStore(private val ctx: Context) {
         fun sanitizePanelOpacity(raw: String?): String =
             if (raw == PANEL_OPACITY_CLEAR || raw == PANEL_OPACITY_SOFT || raw == PANEL_OPACITY_SOLID) raw
             else PANEL_OPACITY_DEFAULT
+
+        fun sanitizeSearchProvider(raw: String?): String =
+            if (raw == "deepseek") "deepseek" else "bing"
 
         fun sanitizeMaxSteps(raw: Int?): Int {
             return if (raw != null && MAX_STEPS_OPTIONS.contains(raw)) raw else MAX_STEPS_DEFAULT
