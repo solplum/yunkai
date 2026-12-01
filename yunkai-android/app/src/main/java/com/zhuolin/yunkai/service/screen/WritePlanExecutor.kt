@@ -61,16 +61,17 @@ class WritePlanExecutor(
     private val targetReady: suspend (String) -> Boolean = { false },
     private val targetWaitMs: Long = 60_000L,
     private val targetPollMs: Long = 250L,
+    private val postActionVerifier: PostActionVerifier? = null,
 ) {
     sealed class PlanState {
         data class Executing(val index: Int) : PlanState()           // 正在执行第 index 步（0 起）
         data class SensitivePaused(val index: Int) : PlanState()
         data class WaitingForTarget(val index: Int) : PlanState()
         data class SendConfirmPaused(val index: Int) : PlanState()    // 需确认动作（分档判定命中）
-        data class Done(val executed: Int) : PlanState()
-        data class Stopped(val executed: Int, val reason: String = "") : PlanState()
+        data class Done(val executed: Int, val verified: Boolean = false) : PlanState()
+        data class Stopped(val executed: Int, val reason: String = "", val verifyAbort: StepVerifyResult? = null) : PlanState()
         data class Unknown(val index: Int, val executed: Int, val reason: String) : PlanState()
-        data class TargetChanged(val index: Int, val executed: Int, val reason: String) : PlanState()
+        data class TargetChanged(val index: Int, val executed: Int, val reason: String, val verifyAbort: StepVerifyResult? = null) : PlanState()
     }
 
     private val recovered = try { journal.read() } catch (_: Exception) {
@@ -260,16 +261,43 @@ class WritePlanExecutor(
                 if (cancelled()) { stop(id, executed); return }
                 // 执行前回显；仅未开始的动作允许有限重试。
                 _events.tryEmit(PlanEvent.StepEcho(id, i, label))
-                var result = executeDurably(id, i, action)
+                val keepJournalForVerify = postActionVerifier != null && action !is WriteAction.Finished
+                var beforeFp = sampleBeforeSafe(action)
+                if (abortIfSecureBefore(id, i, executed, label, beforeFp, "当前页面受防截屏或黑名单保护，已中止动作并等待人工接管")) return
+                var result = executeDurably(id, i, action, keepJournalForVerify)
                 var attempt = 0
                 while (result == ActionOutcome.NOT_STARTED && attempt < STEP_RETRIES && !cancelled()) {
                     attempt++
                     delay(retryDelayMs)
                     if (cancelled()) { stop(id, executed); return }
-                    result = executeDurably(id, i, action)
+                    val retryFp = sampleBeforeSafe(action)
+                    if (abortIfSecureBefore(id, i, executed, label, retryFp, "重试前进入防截屏或黑名单保护页面，已中止动作并等待人工接管")) return
+                    beforeFp = retryFp
+                    result = executeDurably(id, i, action, keepJournalForVerify)
                 }
                 when (result) {
-                    ActionOutcome.COMPLETED -> executed++
+                    ActionOutcome.COMPLETED -> {
+                        executed++
+                        if (keepJournalForVerify) {
+                            val vr = try {
+                                postActionVerifier!!.verifyAfter(action, lastTargetPkg, beforeFp)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                StepVerifyResult.NoEffect("页面差分校验异常：${e.message ?: "未知错误"}", "")
+                            }
+                            try { journal.clear() } catch (_: Exception) {
+                                failedSteps = failedSteps + i
+                                val unkReason = "第 ${i + 1} 步核验状态落盘失败；请先核实当前页面，再确认解除限制。"
+                                finish(PlanState.Unknown(i, executed, unkReason), PlanEvent.Unknown(id, i, executed, unkReason))
+                                return
+                            }
+                            if (vr !is StepVerifyResult.Verified) {
+                                abortWithVerifyResult(id, i, executed, label, vr)
+                                return
+                            }
+                        }
+                    }
                     ActionOutcome.NOT_STARTED -> {
                         if (cancelled()) { stop(id, executed); return }
                         failedSteps = failedSteps + i
@@ -297,7 +325,7 @@ class WritePlanExecutor(
                 }
                 i++
             }
-            finish(PlanState.Done(executed), PlanEvent.Done(id, executed))
+            finish(PlanState.Done(executed, verified = postActionVerifier != null), PlanEvent.Done(id, executed))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -333,7 +361,38 @@ class WritePlanExecutor(
         return false
     }
 
-    private suspend fun executeDurably(id: String, index: Int, action: WriteAction): ActionOutcome {
+    private fun abortIfSecureBefore(
+        id: String, index: Int, executed: Int, label: String, fp: PageFingerprint?, reason: String,
+    ): Boolean {
+        if (fp?.secureBlocked != true) return false
+        abortWithVerifyResult(id, index, executed, label, StepVerifyResult.SecureBlocked(fp.pkg.ifEmpty { lastTargetPkg }, reason, fp.summary))
+        return true
+    }
+
+    private fun abortWithVerifyResult(id: String, index: Int, executed: Int, label: String, vr: StepVerifyResult) {
+        failedSteps = failedSteps + index
+        _events.tryEmit(PlanEvent.StepEcho(id, index, FAIL_PREFIX + label))
+        when (vr) {
+            is StepVerifyResult.SecureBlocked -> finish(
+                PlanState.TargetChanged(index, executed, vr.reason, vr),
+                PlanEvent.TargetChanged(id, index, executed, vr.reason),
+            )
+            is StepVerifyResult.NoEffect -> stop(id, executed, vr.reason, vr)
+            is StepVerifyResult.UnexpectedOverlay -> stop(id, executed, vr.reason, vr)
+            is StepVerifyResult.Verified -> Unit
+        }
+    }
+
+    private suspend fun sampleBeforeSafe(action: WriteAction): PageFingerprint? {
+        if (postActionVerifier == null || action is WriteAction.Finished) return null
+        return try { postActionVerifier.captureBefore(action) }
+        catch (ce: CancellationException) { throw ce }
+        catch (_: Exception) { null }
+    }
+
+    private suspend fun executeDurably(
+        id: String, index: Int, action: WriteAction, deferClearOnCompleted: Boolean = false,
+    ): ActionOutcome {
         try { journal.arm(PendingOperation(id, index, lastTargetPkg, actionType(action))) } catch (_: Exception) { return ActionOutcome.UNKNOWN }
         val result = if (cancelled()) ActionOutcome.NOT_STARTED else try {
             executor(action)
@@ -341,6 +400,7 @@ class WritePlanExecutor(
             ActionOutcome.UNKNOWN
         }
         if (result == ActionOutcome.UNKNOWN) return result
+        if (result == ActionOutcome.COMPLETED && deferClearOnCompleted) return result
         return try {
             journal.clear()
             result
@@ -367,8 +427,8 @@ class WritePlanExecutor(
         }
     }
 
-    private fun stop(id: String, executed: Int, reason: String = "") {
-        finish(PlanState.Stopped(executed, reason), PlanEvent.Stopped(id, executed, reason))
+    private fun stop(id: String, executed: Int, reason: String = "", verifyAbort: StepVerifyResult? = null) {
+        finish(PlanState.Stopped(executed, reason, verifyAbort), PlanEvent.Stopped(id, executed, reason))
     }
 
     private fun finish(terminal: PlanState, event: PlanEvent) {

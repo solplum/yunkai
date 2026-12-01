@@ -62,6 +62,15 @@ object ClickIndicator {
         }
     }
 
+    fun hideNow(): Boolean {
+        val hadView = view != null
+        mainHandler.post {
+            hideRunnable?.let { mainHandler.removeCallbacks(it) }
+            remove()
+        }
+        return hadView
+    }
+
     fun remove() {
         try { view?.let { wm?.removeView(it) } } catch (e: Exception) {}
         view = null

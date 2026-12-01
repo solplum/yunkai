@@ -119,6 +119,26 @@ internal fun ScreenSenseCard() {
                     },
                 )
             }
+            var clipboardFallback by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { clipboardFallback = app.configStore.getClipboardInputFallback() }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                Text("自绘/网页输入框剪贴板回退", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = clipboardFallback,
+                    onCheckedChange = { on ->
+                        clipboardFallback = on
+                        app.appScope.launch { app.configStore.setClipboardInputFallback(on) }
+                    },
+                )
+            }
+            Text(
+                "默认关闭；开启后仅在常规输入失败、原剪贴板可读且内容非敏感时暂借粘贴并还原",
+                fontSize = 12.sp,
+                color = TextFaint,
+            )
         }
     }
 

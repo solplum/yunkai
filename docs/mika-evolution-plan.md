@@ -88,9 +88,15 @@ flowchart LR
 4. `FlashActivity` 遮挡防护：新增 `evaluateSensitiveAction(..., panelOccluding = FlashActivity.panelForeground)` 纵深校验与单测；悬浮球拉起 `FlashActivity` 遮挡下实测严格 `fail-closed` 触发 `SensitivePaused`。
 5. 补齐 Windows 主机 JVM `OperationJournal.syncDirectory` NTFS 兼容性与 `OpenApp` 250ms 轮询等待（最长 3.5s）；`testDebugUnitTest --rerun-tasks` 全量 `291/291` 绿与 `assembleDebug` 通过。
 
+### Phase 1 感知—执行—输入闭环已收口（2026-12-01，Android 15 / API 35 `pixel_test`）
+1. **三级感知漏斗与防截屏接管**：`ScreenTools`（`read_screen` / `capture_screen`）落地 `A11y` → 离线打包版 `ML Kit Chinese`（`OfflineOcrEngine`，免 GMS）+ 空间归并（`OcrSpatialMerger`）→ VLM 兜底与局部红框二次复核（`VisualGrounding` + `ScreenCapture.cropWithRedBox`）；显式识别 API 31+ `ERROR_TAKE_SCREENSHOT_SECURE_WINDOW` 与内容区全黑（`FrameGrid.isMostlyBlack`），直接返回 `secure_screen: true` / `requires_human_takeover: true`（`has_image=False`，不向模型上传黑屏图），并覆盖分屏多窗口黑名单检测、密码区像素脱敏（`ScreenCapture.redactRects`）与取消安全 `Bitmap` 回收。
+2. **动作后页面差分闭环**：`PageDiffVerifier` + `AndroidPostActionVerifier` + `WritePlanExecutor` + `PlanTool` 实现 `OpenApp` 后稳定等待（`awaitWindowStable`）及写动作前后指纹差分（包名 + 含 `checked`/`selected` 的节点哈希 + 稀疏页面 `lumaGrid`）；命中 `no_effect` / `unexpected_overlay` / `secure_screen` 立即中止同计划剩余旧坐标并随 `PlanState.Stopped` / `TargetChanged` 原子返回最新快照触发重规划或人工接管，彻底替换旧版硬编码 `"result_verified": false`。
+3. **自绘/WebView 分层输入与附件提示注入防护**：`TextInputLayer` 预留 `DirectTextInjector`（Phase 2 免剪贴板注入钩子），放宽 `ACTION_SET_TEXT` 回读判定（前后变化 + 局部裁剪 OCR 复核，剔除截断误判）并新增设置项默认关闭的「自绘/网页输入框剪贴板回退」（`ConfigStore.clipboardInputFallback` + `ScreenSenseCard`，严格校验证明原剪贴板可读 + `PrivacyGate(STRICT)` + `ScreenGuard` + `borrowLabel` 所有权校验 + `EXTRA_IS_SENSITIVE` + `NonCancellable` 还原）；`ChatAttachments` + `ChatViewModelSend` 为文档附件提取文本统一前缀 `AgentLoop.UNTRUSTED_TOOL_PREFIX`。
+4. **Codex 协同审查与端到端实证**：经 `lzl-codex`（`gpt-6.2-astra` `xhigh`、`read-only`，`session_id=01a231cb-7bf9-7a10-ab33-6a914eb2f845`）审查 25 项意见，主会话逐条实码裁决采纳修复 23 项、驳回 2 项（`P1-04` 系统 A11y 无 `FLAG_SECURE` 字段且强行每步截屏触发 OS 1fps `code=3` 限流；`P1-10` 同包页内跳转不可一刀切判弹窗）；全量 `testDebugUnitTest --rerun-tasks assembleDebug` 通过（`40` 文件、`306/306` 用例零失败，含 `DeepSeekChainTest` `LLM_CHAIN_OK`）；模拟器端到端实证通过（`.audit/evidence/phase1/`：`01_ocr_canvas_result.png` 双语 Canvas `A11y+本地OCR`、 `02_flag_secure_takeover.png`/`02b_flag_secure_chat.png` 无痕页 `FLAG_SECURE` 零传图接管、`03_no_effect_replan.png` 设置首页 `no_effect` 中止旧坐标并重规划打开 `Network & internet`、`04a`/`04b`/`04c_layered_input.png` 开关与 Chrome `form.html` 分层输入 `CloudOpen2026`、`05_deepseek_live.png` 真实 DeepSeek 密文联调）。
+
 ### 仍留待后续阶段处理的小项
 - `ClickIndicator` 未使用父窗体状态栏偏移修正（HyperOS 约 `~145px` 偏移，留待真机终验实测校准）；
-- 文档附件提取文本进入对话时未包裹 `UNTRUSTED_TOOL_PREFIX`（可顺手在 Phase 1 补齐）；
+- 文档附件提取文本已于 Phase 1 补齐 `UNTRUSTED_TOOL_PREFIX` 包裹；
 - 历史遗留单文件超 500 行：`ChatScreen.kt`（545 行）、`SettingsScreen.kt`（514 行），后续改动时顺手拆分回 500 行以内。
 
 ---

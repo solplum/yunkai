@@ -129,32 +129,84 @@ class ScreenSenseService : AccessibilityService() {
         }
     }
 
-    suspend fun captureScreen(): Bitmap? {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return null
-        return kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+    suspend fun captureScreen(): Bitmap? =
+        (captureScreenDetailed() as? ScreenCaptureResult.Ok)?.bitmap
+
+    suspend fun captureScreenDetailed(): ScreenCaptureResult {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            return ScreenCaptureResult.Failed(-1, "需要 Android 11+ 系统截屏权限")
+        }
+        val first = captureOnceDetailed()
+        val result = if (
+            first is ScreenCaptureResult.Failed &&
+            first.errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT
+        ) {
+            kotlinx.coroutines.delay(1_000L)
+            captureOnceDetailed()
+        } else {
+            first
+        }
+        if (result is ScreenCaptureResult.Ok) {
+            val bmp = result.bitmap
+            if (FrameGrid.isMostlyBlack(bmp.width, bmp.height) { x, y -> bmp.getPixel(x, y) }) {
+                if (!bmp.isRecycled) bmp.recycle()
+                android.util.Log.w("yunkai", "takeScreenshot detected mostly black frame (FLAG_SECURE)")
+                return ScreenCaptureResult.SecureBlocked("截屏画面全黑，疑似防截屏保护 (FLAG_SECURE)")
+            }
+        }
+        return result
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun captureOnceDetailed(): ScreenCaptureResult =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
             takeScreenshot(
                 android.view.Display.DEFAULT_DISPLAY,
                 screenshotExecutor,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
                         val bmp = try {
-                            android.graphics.Bitmap.wrapHardwareBuffer(
-                                screenshot.hardwareBuffer, screenshot.colorSpace
-                            )?.copy(Bitmap.Config.ARGB_8888, false)
+                            val hw = android.graphics.Bitmap.wrapHardwareBuffer(
+                                screenshot.hardwareBuffer, screenshot.colorSpace,
+                            )
+                            try {
+                                hw?.copy(Bitmap.Config.ARGB_8888, false)
+                            } finally {
+                                if (hw != null && !hw.isRecycled) hw.recycle()
+                            }
                         } finally {
                             screenshot.hardwareBuffer.close()
                         }
-                        if (cont.isActive) cont.resume(bmp)
+                        if (cont.isActive) {
+                            val res = bmp?.let { ScreenCaptureResult.Ok(it) }
+                                ?: ScreenCaptureResult.Failed(
+                                    ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR,
+                                    "截屏缓冲解码失败",
+                                )
+                            cont.resume(res) {
+                                if (bmp != null && !bmp.isRecycled) bmp.recycle()
+                            }
+                        } else if (bmp != null && !bmp.isRecycled) {
+                            bmp.recycle()
+                        }
                     }
 
                     override fun onFailure(errorCode: Int) {
                         android.util.Log.w("yunkai", "takeScreenshot fail code=$errorCode")
-                        if (cont.isActive) cont.resume(null)
+                        val isSecure = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
+                            errorCode == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+                        if (cont.isActive) {
+                            val res = if (isSecure) {
+                                ScreenCaptureResult.SecureBlocked("系统拦截防截屏窗口 (FLAG_SECURE)")
+                            } else {
+                                ScreenCaptureResult.Failed(errorCode, "截屏失败 (code=$errorCode)")
+                            }
+                            cont.resume(res) {}
+                        }
                     }
                 },
             )
         }
-    }
 
     // ── 手势基元（M2a）：全部 dispatchGesture 实现，坐标屏幕系 ──
     private suspend fun dispatchAndWait(
@@ -184,30 +236,103 @@ class ScreenSenseService : AccessibilityService() {
         return dispatchAndWait(gesture, durMs + 3_000L)
     }
 
-    // 仅在找到聚焦输入框时尝试写入；无法回读时不能断言没有发生输入。
-    internal fun setTextFocused(text: String): ActionOutcome {
-        val root = rootInActiveWindow ?: return ActionOutcome.INPUT_UNAVAILABLE
+    internal data class FocusedEditable(
+        val node: AccessibilityNodeInfo,
+        val beforeText: String?,
+        val bounds: Rect,
+        val isPassword: Boolean,
+    )
+
+    internal fun findFocusedEditable(): FocusedEditable? {
+        val root = rootInActiveWindow ?: return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var n = 0
-        val args = android.os.Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
         while (queue.isNotEmpty() && n < 600) {
             val cur = queue.removeFirst(); n++
             if (cur.isEditable && cur.isFocused) {
-                cur.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                android.os.SystemClock.sleep(200)
-                cur.refresh()
-                return if (cur.text?.toString() == text) ActionOutcome.COMPLETED else ActionOutcome.UNKNOWN
+                val r = Rect()
+                cur.getBoundsInScreen(r)
+                val pwd = cur.isPassword
+                val before = when {
+                    pwd -> null
+                    cur.isShowingHintText -> ""
+                    else -> cur.text?.toString()
+                }
+                return FocusedEditable(cur, before, r, pwd)
             }
             for (i in 0 until cur.childCount) cur.getChild(i)?.let { queue.add(it) }
         }
-        return ActionOutcome.INPUT_UNAVAILABLE
+        return null
+    }
+
+    // 仅在找到聚焦输入框时尝试写入；无法回读时不能断言没有发生输入。
+    internal fun setTextFocused(text: String): ActionOutcome {
+        val focused = findFocusedEditable() ?: return ActionOutcome.INPUT_UNAVAILABLE
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        val performed = focused.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        android.os.SystemClock.sleep(200)
+        focused.node.refresh()
+        val after = when {
+            focused.isPassword -> null
+            focused.node.isShowingHintText -> ""
+            else -> focused.node.text?.toString()
+        }
+        return evaluateSetTextReadback(
+            beforeText = focused.beforeText,
+            afterText = after,
+            targetText = text,
+            performed = performed,
+            ocrText = null,
+            isPassword = focused.isPassword,
+        )
     }
 
     fun pressBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
     fun pressHome(): Boolean = performGlobalAction(GLOBAL_ACTION_HOME)
+
+    fun visibleAppPackages(): Set<String> {
+        val pkgs = linkedSetOf<String>()
+        for (w in windows) {
+            if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                w.root?.packageName?.toString()?.takeIf { it.isNotBlank() }?.let { pkgs.add(it) }
+            }
+        }
+        rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }?.let { pkgs.add(it) }
+        if (FlashActivity.panelForeground) {
+            panelTargetPkg()?.takeIf { it.isNotBlank() }?.let { pkgs.add(it) }
+        }
+        return pkgs
+    }
+
+    fun collectVisiblePasswordRects(): List<Rect> {
+        val out = mutableListOf<Rect>()
+        val roots = mutableListOf<AccessibilityNodeInfo>()
+        for (w in windows) {
+            if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                w.root?.let { roots.add(it) }
+            }
+        }
+        if (roots.isEmpty()) rootInActiveWindow?.let { roots.add(it) }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        for (r in roots) {
+            queue.clear()
+            queue.add(r)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 400 && out.size < 40) {
+                val n = queue.removeFirst(); visited++
+                if (n.isPassword) {
+                    val rect = Rect()
+                    n.getBoundsInScreen(rect)
+                    if (rect.width() > 0 && rect.height() > 0) out.add(rect)
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return out
+    }
 
     // Unlike readForeground, action dispatch must never use the app behind our overlay.
     fun activeActionPackage(): String? {
@@ -247,10 +372,12 @@ class ScreenSenseService : AccessibilityService() {
                 ?: return null
         } else {
             root = rootInActiveWindow ?: run {
-                val w = windows.firstOrNull { it.isFocused }
-                    ?: windows.firstOrNull { it.isActive }
+                windows.asSequence()
+                    .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+                    .sortedByDescending { (if (it.isFocused) 2 else if (it.isActive) 1 else 0) * 1000 + it.layer }
+                    .firstOrNull()?.root
+                    ?: windows.firstOrNull { it.root != null }?.root
                     ?: return null
-                w.root ?: return null
             }
         }
         val pkg = root.packageName?.toString() ?: ""
@@ -267,11 +394,12 @@ class ScreenSenseService : AccessibilityService() {
         val txt = if (pwd) "" else {
             (n.text?.toString()?.trim()?.take(80))?.ifEmpty { null }
                 ?: n.contentDescription?.toString()?.trim()?.take(80)?.ifEmpty { null }
+                ?: n.hintText?.toString()?.trim()?.take(80)?.ifEmpty { null }
                 ?: ""
         }
         val r = Rect()
         n.getBoundsInScreen(r)
-        if (txt.isNotEmpty() || n.isClickable) {
+        if (txt.isNotEmpty() || n.isClickable || n.isEditable) {
             out.add(ScreenNode(
                 text = txt,
                 cls = n.className?.toString()?.substringAfterLast('.') ?: "",
@@ -279,6 +407,14 @@ class ScreenSenseService : AccessibilityService() {
                 cy = r.centerY(),
                 clickable = n.isClickable,
                 isPassword = pwd,
+                left = r.left,
+                top = r.top,
+                right = r.right,
+                bottom = r.bottom,
+                editable = n.isEditable,
+                focused = n.isFocused,
+                checked = n.isChecked,
+                selected = n.isSelected,
             ))
         }
         for (i in 0 until n.childCount) {

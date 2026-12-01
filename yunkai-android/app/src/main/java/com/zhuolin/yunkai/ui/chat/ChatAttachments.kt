@@ -42,4 +42,7 @@ internal object ChatAttachments {
         }
         return text
     }
+
+    fun formatAttachmentForPrompt(name: String, extractedText: String): String =
+        "${com.zhuolin.yunkai.service.AgentLoop.UNTRUSTED_TOOL_PREFIX}[附件：$name]\n$extractedText"
 }

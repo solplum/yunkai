@@ -32,6 +32,7 @@ class YunkaiApp : Application() {
     val memoryStore: MemoryStore by lazy { RoomMemoryStore(db) }
     val taskStateDao by lazy { db.taskStateDao() }   // M3 继续任务：到顶轨迹存取
     val chatViewModel: ChatViewModel by lazy { ChatViewModel(this) }   // 全局共享对话大脑（悬浮球面板与主界面同一实例）
+    private val layeredTextInput by lazy { com.zhuolin.yunkai.service.screen.AndroidLayeredTextInput(this) }
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -46,13 +47,18 @@ class YunkaiApp : Application() {
                 target.isNotBlank() && com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
                     ?.activeActionPackage() == target
             },
+            postActionVerifier = com.zhuolin.yunkai.service.screen.AndroidPostActionVerifier(this),
             sensitiveChecker = sens@{ action ->
                 val svc = com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
                     ?: return@sens "读不到当前页面（无障碍未开启），保守视为敏感"
+                val fg = svc.readForeground() ?: run {
+                    kotlinx.coroutines.delay(150)
+                    svc.readForeground()
+                }
                 com.zhuolin.yunkai.service.screen.evaluateSensitiveAction(
                     action = action,
                     selfPkg = packageName,
-                    foreground = svc.readForeground(),
+                    foreground = fg,
                     panelTargetPkg = svc.panelTargetPkg(),
                     userBlacklist = configStore.getUserBlacklist(),
                     panelOccluding = com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground,
@@ -75,7 +81,7 @@ class YunkaiApp : Application() {
                         com.zhuolin.yunkai.service.screen.ClickIndicator.show(svc, action.x2, action.y2)
                         svc.performSwipe(action.x1.toFloat(), action.y1.toFloat(), action.x2.toFloat(), action.y2.toFloat(), action.durMs)
                     }
-                    is com.zhuolin.yunkai.service.screen.WriteAction.Input -> svc.setTextFocused(action.text)
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Input -> layeredTextInput.input(action.text)
                     is com.zhuolin.yunkai.service.screen.WriteAction.OpenApp -> {
                         val afterConfirmation = writePlanExecutor.resumedFromPause
                         when (chooseTargetLaunch(action.pkg, svc.activeActionPackage(), afterConfirmation)) {

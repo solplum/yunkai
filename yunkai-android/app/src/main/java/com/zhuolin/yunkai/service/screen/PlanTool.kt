@@ -149,23 +149,59 @@ class PlanTool(private val app: YunkaiApp, private val isRoundCancelled: () -> B
             is WritePlanExecutor.PlanState.Done -> buildJsonObject {
                 put("plan_done", true)
                 put("executed", s.executed)
-                put("result_verified", false)
-                put("note", "动作步骤已执行，目标页面效果仍需读取确认。")
+                put("result_verified", s.verified)
+                put(
+                    "note",
+                    if (s.verified) "每步动作已通过页面差分校验确认生效。"
+                    else "动作步骤已执行。",
+                )
             }.toString()
-            is WritePlanExecutor.PlanState.TargetChanged -> buildJsonObject {
-                put("plan_stopped", true)
-                put("requires_user_review", true)
-                put("executed", s.executed)
-                put("reason", s.reason)
-            }.toString()
+            is WritePlanExecutor.PlanState.TargetChanged -> when (val abort = s.verifyAbort) {
+                is StepVerifyResult.SecureBlocked -> buildJsonObject {
+                    put("plan_stopped", true)
+                    put("secure_screen", true)
+                    put("requires_human_takeover", true)
+                    put("requires_user_review", true)
+                    put("replan_required", false)
+                    put("executed", s.executed)
+                    put("pkg", abort.pkg)
+                    put("reason", abort.reason)
+                }.toString()
+                else -> buildJsonObject {
+                    put("plan_stopped", true)
+                    put("requires_user_review", true)
+                    put("executed", s.executed)
+                    put("reason", s.reason)
+                }.toString()
+            }
             is WritePlanExecutor.PlanState.Unknown -> buildJsonObject {
                 put("plan_status", "unknown")
                 put("executed", s.executed)
                 put("reason", s.reason)
             }.toString()
-            is WritePlanExecutor.PlanState.Stopped ->
-                if (s.reason.isNotEmpty()) stoppedJson(s.executed, s.reason)
+            is WritePlanExecutor.PlanState.Stopped -> when (val abort = s.verifyAbort) {
+                is StepVerifyResult.NoEffect -> buildJsonObject {
+                    put("plan_stopped", true)
+                    put("executed", s.executed)
+                    put("result_verified", false)
+                    put("abort_kind", "no_effect")
+                    put("replan_required", true)
+                    put("reason", abort.reason)
+                    put("latest_snapshot", abort.latestSnapshot.take(4000))
+                }.toString()
+                is StepVerifyResult.UnexpectedOverlay -> buildJsonObject {
+                    put("plan_stopped", true)
+                    put("executed", s.executed)
+                    put("result_verified", false)
+                    put("abort_kind", "unexpected_overlay")
+                    put("overlay_pkg", abort.overlayPkg)
+                    put("replan_required", true)
+                    put("reason", abort.reason)
+                    put("latest_snapshot", abort.latestSnapshot.take(4000))
+                }.toString()
+                else -> if (s.reason.isNotEmpty()) stoppedJson(s.executed, s.reason)
                 else "{\"plan_stopped\":true,\"executed\":${s.executed}}"
+            }
             // 理论上不可达（循环只在 Done/Stopped/超时退出），兜底按「未走完」收敛
             else -> "{\"reason\":\"计划状态未知，请核实结果后再操作\"}"
         }

@@ -1,5 +1,6 @@
 package com.zhuolin.yunkai.service.screen
 
+import android.graphics.Bitmap
 import com.zhuolin.yunkai.YunkaiApp
 import com.zhuolin.yunkai.model.ChatMsg
 import com.zhuolin.yunkai.model.ContentImage
@@ -7,16 +8,13 @@ import com.zhuolin.yunkai.model.ContentPart
 import com.zhuolin.yunkai.service.LlmClient
 import com.zhuolin.yunkai.service.tools.AgentTool
 import com.zhuolin.yunkai.service.tools.BuiltinTools
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
-// 屏幕感知四工具（豆包对齐 M1，设计简报 §二/§五）：
-// list_apps 查已装应用 / open_app 打开应用 / read_screen 节点树读屏 / capture_screen 截图视觉转述。
-// 调度规则写进工具描述，模型自主执行：读文字先节点树、看画面才截图、自绘白名单直走视觉。
-// 门槛：总开关 cfg.screenSense 关闭时 ChatViewModel 不接线（工具表根本不暴露给模型）。
-
-// 视觉接地提示词（2026-10-08）：不再只要散文——要求输出可点击元素清单（缩放图坐标 JSON），
-// 工具侧换算物理坐标后供 agent 的 tap 直接使用。$SW/$SH=缩放图尺寸，$PW/$PH=物理尺寸（供参考）。
 private const val ELEMENTS_PROMPT =
     "这是手机屏幕截图。原图 \$PW x \$PH 物理像素，你看到的图像已缩放为 \$SW x \$SH——" +
     "下面要求的所有坐标一律用【缩放图像素】（相对你看到的这张图）。\n" +
@@ -25,6 +23,27 @@ private const val ELEMENTS_PROMPT =
     "{\"type\":\"元素类型(图标/按钮/列表项/输入框/tab/开关)\",\"text\":\"元素上可见的文字(无则留空)\",\"x\":中心x,\"y\":中心y,\"w\":宽,\"h\":高}\n" +
     "x,y 为元素中心的缩放图坐标，w,h 为元素尺寸。元素要全（含右上角搜索、底部 tab 这类小图标），最多 25 个，" +
     "按从上到下排序。数组前用一句话概述当前页面。只输出概述和 JSON，不要其他解释。"
+
+private const val VERIFY_BOX_PROMPT =
+    "这是局部放大截图（\$CW x \$CH 像素），红框标出了目标控件「\$HINT」的候选位置。\n" +
+    "请判断红框中心是否准确落在该目标控件可点击区域内，只输出一行 JSON：\n" +
+    "若准确：{\"confirmed\":true}；若偏离：{\"confirmed\":false,\"x\":该控件在该局部图中的准确中心x,\"y\":准确中心y}"
+
+private suspend fun resolveForegroundPkg(svc: ScreenSenseService, app: YunkaiApp): String {
+    val p = withContext(Dispatchers.IO) { svc.readForeground() }?.first ?: ""
+    if (com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground &&
+        (p.isEmpty() || p == app.packageName)
+    ) {
+        return svc.panelTargetPkg() ?: ""
+    }
+    return p
+}
+
+private suspend fun findBlockedVisiblePkg(svc: ScreenSenseService, app: YunkaiApp): String? {
+    val userBl = app.configStore.getUserBlacklist()
+    val visible = withContext(Dispatchers.IO) { svc.visibleAppPackages() }
+    return visible.firstOrNull { ScreenBlacklist.isBlocked(it, userBl) }
+}
 
 class ListAppsTool(private val app: YunkaiApp) : AgentTool() {
     override val name = "list_apps"
@@ -71,13 +90,28 @@ class OpenAppTool(private val app: YunkaiApp) : AgentTool() {
         if (arg.isEmpty()) return@withContext BuiltinTools.err("缺少 pkg 参数")
         val pm = app.packageManager
         val launch = pm.getLaunchIntentForPackage(arg)
-            ?: return@withContext BuiltinTools.err("未找到可打开的应用: " + arg + "（可先 list_apps 查包名）")
+            ?: return@withContext BuiltinTools.err("未找到可打开的应用: $arg（可先 list_apps 查包名）")
         launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         return@withContext try {
             app.startActivity(launch)
-            // 给目标应用一点起前台的时间，下一轮 read_screen 才能读到它
-            kotlinx.coroutines.delay(1200)
-            "{\"opened\":\"" + arg + "\",\"note\":\"已打开，请用 read_screen 或 capture_screen 读取其当前页面\"}"
+            val svc = ScreenSenseService.instance
+            if (svc != null) {
+                var matched = false
+                for (attempt in 0 until 12) {
+                    kotlinx.coroutines.delay(250)
+                    if (svc.activeActionPackage() == arg) {
+                        matched = true
+                        break
+                    }
+                }
+                if (!matched) {
+                    val curPkg = svc.activeActionPackage() ?: "未知"
+                    return@withContext BuiltinTools.err("打开 $arg 超时，当前前台为 $curPkg，请重试或读屏确认")
+                }
+            } else {
+                kotlinx.coroutines.delay(1500)
+            }
+            "{\"opened\":\"$arg\",\"note\":\"已打开，请用 read_screen 或 capture_screen 读取其当前页面\"}"
         } catch (e: Exception) {
             BuiltinTools.err("打开失败: " + (e.message ?: "未知错误"))
         }
@@ -86,96 +120,126 @@ class OpenAppTool(private val app: YunkaiApp) : AgentTool() {
 
 class ReadScreenTool(private val app: YunkaiApp) : AgentTool() {
     override val name = "read_screen"
-    override val description = "读取手机当前前台页面的控件文本清单（文本+坐标+是否可点击）。" +
-        "规则：先 open_app 打开目标应用再调用，读到的是此刻前台页面；坐标可用于后续点击类操作。" +
-        "微信/抖音等自绘应用会返回 route=vision 提示，此时改用 capture_screen；" +
-        "返回节点过少的应用会被自动记入视觉路线，下次直接走视觉。"
+    override val description = "读取手机当前前台页面的控件清单与坐标。内置三级感知漏斗：" +
+        "先读无障碍节点树；节点贫瘠或无字图标过多时自动运行本地离线中英文 OCR 合并坐标；" +
+        "仅本地 OCR 仍不足或需看图像内容时返回 route=vision 提示改用 capture_screen；" +
+        "防截屏窗口 (FLAG_SECURE) 会直接提示人工接管。"
     override val parametersJson = """{"type":"object","properties":{}}"""
 
     override suspend fun execute(argsJson: String): String {
         val svc = ScreenSenseService.instance
             ?: return BuiltinTools.err("无障碍服务未开启：请在云开设置→屏幕感知中开启无障碍读屏")
-        // DFS 逐节点 binder IPC，600 节点预算在巨型页面耗时可观——必须离开主线程（门0 I1）
-        val cur = withContext(Dispatchers.IO) { svc.readForeground() }
+        var cur = withContext(Dispatchers.IO) { svc.readForeground() }
+        if (cur == null) {
+            kotlinx.coroutines.delay(350)
+            cur = withContext(Dispatchers.IO) { svc.readForeground() }
+        }
         var pkg = cur?.first ?: ""
         var nodes = cur?.second
-        // 面板遮蔽修正（模拟器 2026-09-25 实测）：透明面板 Activity 会把底下 app 挤出
-        // 无障碍窗口列表，此时前台判定回退到最近一次非自身窗口状态事件；节点树拿不到
-        // 就走视觉路线（capture_screen 截的是真实屏幕，不受面板遮蔽影响）
         if (com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground &&
             (pkg.isEmpty() || pkg == app.packageName)
         ) {
             pkg = svc.panelTargetPkg() ?: ""
             nodes = null
         }
-        // 安全审计（run-1 NV-2）fail-closed：包名读出为空 = 前台身份不可判定 = 拒绝
-        // （isBlocked("") 恒为 false，不拦空串会让黑名单门失效）
         if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用，拒绝读取（隐私保护）")
-        if (ScreenBlacklist.isBlocked(pkg, app.configStore.getUserBlacklist())) {
-            return BuiltinTools.err("应用 " + pkg + " 在隐私黑名单中，默认不读取其内容（如需放行请在设置中调整）")
+        val userBl = app.configStore.getUserBlacklist()
+        if (ScreenBlacklist.isBlocked(pkg, userBl)) {
+            return BuiltinTools.err("应用 $pkg 在隐私黑名单中，默认不读取其内容（如需放行请在设置中调整）")
         }
-        if (ScreenRouteTable.isVisionRoute(pkg, app.configStore.getVisionLearned())) {
-            return "{\"route\":\"vision\",\"pkg\":\"" + pkg + "\",\"hint\":\"该应用为自绘界面，节点树无有效文本，请改用 capture_screen\"}"
+        findBlockedVisiblePkg(svc, app)?.let { blockedPkg ->
+            return BuiltinTools.err("当前分屏或可见窗口包含隐私黑名单应用 $blockedPkg，拒绝读取（隐私保护）")
+        }
+        val isVisionKnown = ScreenRouteTable.isVisionRoute(pkg, app.configStore.getVisionLearned())
+        val screenH = app.resources.displayMetrics.heightPixels
+        if (!isVisionKnown && nodes != null && !OcrSpatialMerger.needsOcrFallback(nodes, screenH)) {
+            return ScreenFormat.format(pkg, nodes)
+        }
+        when (val shot = withContext(Dispatchers.IO) { svc.captureScreenDetailed() }) {
+            is ScreenCaptureResult.SecureBlocked ->
+                return OcrSpatialMerger.secureScreenJson(pkg, shot.reason)
+            is ScreenCaptureResult.Ok -> {
+                val bmp = shot.bitmap
+                var workBmp: Bitmap? = null
+                try {
+                    val pkgAfter = resolveForegroundPkg(svc, app)
+                    if (pkgAfter != pkg || findBlockedVisiblePkg(svc, app) != null) {
+                        return BuiltinTools.err("读屏期间前台应用发生切换或出现隐私窗口，已丢弃本次识别，请重试")
+                    }
+                    val pwdRects = withContext(Dispatchers.IO) { svc.collectVisiblePasswordRects() }
+                    val ocrBmp = ScreenCapture.redactRects(bmp, pwdRects).also {
+                        if (it !== bmp) workBmp = it
+                    }
+                    val ocrLines = OfflineOcrEngine.recognize(ocrBmp)
+                    val merged = OcrSpatialMerger.mergeWithContainers(
+                        nodes.orEmpty(), ocrLines, ocrBmp.width, ocrBmp.height,
+                    )
+                    if (OcrSpatialMerger.ocrSummarySufficient(merged, ocrLines, screenH)) {
+                        return ScreenFormat.format(pkg, merged, "感知来源: A11y+本地OCR")
+                    }
+                } finally {
+                    if (workBmp != null && workBmp !== bmp && !workBmp!!.isRecycled) workBmp!!.recycle()
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+            is ScreenCaptureResult.Failed -> {
+                if (nodes != null && nodes.any { it.text.isNotEmpty() }) {
+                    return ScreenFormat.format(pkg, nodes)
+                }
+            }
         }
         val textCount = nodes?.count { it.text.isNotEmpty() } ?: 0
-        if (nodes == null) {
-            return "{\"route\":\"vision\",\"pkg\":\"" + pkg + "\",\"hint\":\"当前从面板发起读取，节点树不可得，请改用 capture_screen\"}"
-        }
-        if (textCount < ScreenFormat.MIN_TEXT_NODES) {
+        if (nodes != null && textCount < ScreenFormat.MIN_TEXT_NODES) {
             app.configStore.addVisionLearnedPkg(pkg)
-            return "{\"route\":\"vision\",\"pkg\":\"" + pkg + "\",\"hint\":\"节点树仅 " + textCount +
-                " 个文本节点，判定为自绘界面并已记入视觉路线；请改用 capture_screen\"}"
         }
-        return ScreenFormat.format(pkg, nodes)
+        return "{\"route\":\"vision\",\"pkg\":\"$pkg\",\"hint\":\"节点树与本地 OCR 有效文字不足，请改用 capture_screen 走视觉模型识别\"}"
     }
 }
 
 class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
     override val name = "capture_screen"
-    override val description = "截取当前手机屏幕并让视觉模型转述内容（每次消耗视觉 token，非必要时优先 read_screen）。" +
-        "适用：图片/照片/视频等视觉内容；微信/抖音等自绘应用页面。需先在云开设置→屏幕感知中开启无障碍读屏。" +
-        "隐私黑名单应用会被拒绝。"
-    override val parametersJson = """{"type":"object","properties":{}}"""
-
-    // 前台包名判定：面板(FlashActivity)在前台时透明面板窗口会把底下 app 挤出
-    // 无障碍窗口列表，回退到最近一次非自身窗口状态事件记录的包名（面板遮蔽修正）
-    private suspend fun foregroundPkg(svc: ScreenSenseService, app: YunkaiApp): String {
-        val p = withContext(Dispatchers.IO) { svc.readForeground() }?.first ?: ""
-        if (com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground &&
-            (p.isEmpty() || p == app.packageName)
-        ) {
-            return svc.panelTargetPkg() ?: ""
-        }
-        return p
-    }
+    override val description = "截取当前手机屏幕并让视觉模型识别可点击元素，结合本地 OCR 对齐坐标；" +
+        "传入 target_hint 可触发候选框局部红框二次复核。遇防截屏页面 (FLAG_SECURE) 会直接提示人工接管，不上传黑屏图。"
+    override val parametersJson =
+        """{"type":"object","properties":{"target_hint":{"type":"string","description":"可选：要重点定位并二次复核的目标控件文字"}}}"""
 
     override suspend fun execute(argsJson: String): String {
         val svc = ScreenSenseService.instance
             ?: return BuiltinTools.err("无障碍服务未开启：请在云开设置→屏幕感知中开启无障碍读屏")
-        // 黑名单判定 fail-closed（门0 I3）：读不到前台包名=不知道会截到什么=拒绝
-        // 安全审计（run-1 NV-2）：空串包名同样视为「读不到」，与 null 同款拒绝
-        val pkg = foregroundPkg(svc, app)
+        val targetHint = parseTargetHint(argsJson)
+        val userBl = app.configStore.getUserBlacklist()
+        val pkg = resolveForegroundPkg(svc, app)
         if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用，拒绝截屏（隐私保护）")
-        if (ScreenBlacklist.isBlocked(pkg, app.configStore.getUserBlacklist())) {
-            return BuiltinTools.err("应用 " + pkg + " 在隐私黑名单中，默认不截取其内容")
+        if (ScreenBlacklist.isBlocked(pkg, userBl) || findBlockedVisiblePkg(svc, app) != null) {
+            return BuiltinTools.err("当前屏幕含隐私黑名单应用，默认不截取其内容")
         }
-        val bmp = withContext(Dispatchers.IO) { svc.captureScreen() }
-            ?: return BuiltinTools.err("截屏失败：设备或服务暂不支持（需 Android 11+ 且无障碍已开启）")
-        val physW = bmp.width
-        val physH = bmp.height
-        val enc = ScreenCapture.encode(bmp)
-        bmp.recycle()
-        // TOCTOU 收口（门0 I3）：截的是 t2 帧而包名是 t1 快照——截完复读前台，
-        // 切换过（或进了黑名单 app）即丢弃，绝不把黑名单画面回传外发
-        val pkgAfter = foregroundPkg(svc, app)
-        if (pkgAfter != pkg || ScreenBlacklist.isBlocked(pkgAfter, app.configStore.getUserBlacklist())) {
-            return BuiltinTools.err("截屏期间前台应用发生切换，已丢弃本次截图，请重试")
+        val shot = withContext(Dispatchers.IO) { svc.captureScreenDetailed() }
+        val bmp = when (shot) {
+            is ScreenCaptureResult.SecureBlocked ->
+                return OcrSpatialMerger.secureScreenJson(pkg, shot.reason)
+            is ScreenCaptureResult.Failed ->
+                return BuiltinTools.err("截屏失败：${shot.reason}")
+            is ScreenCaptureResult.Ok -> shot.bitmap
         }
-        return try {
-            val llm = LlmClient(app.configStore.load())
-            // 视觉接地（2026-10-08）：不再只要散文描述——告诉视觉模型缩放比，要它输出
-            // 可点击元素清单（缩放图坐标），工具侧换算成物理坐标附在结果里，
-            // agent 的 tap 直接抄清单坐标（旧版散文转述导致坐标全靠猜、tap 落空）
+        var redactedBmp: Bitmap? = null
+        try {
+            val pkgAfter = resolveForegroundPkg(svc, app)
+            if (pkgAfter != pkg || findBlockedVisiblePkg(svc, app) != null) {
+                return BuiltinTools.err("截屏期间前台应用发生切换或出现隐私窗口，已丢弃本次截图，请重试")
+            }
+            val pwdRects = withContext(Dispatchers.IO) { svc.collectVisiblePasswordRects() }
+            val safeBmp = ScreenCapture.redactRects(bmp, pwdRects).also {
+                if (it !== bmp) redactedBmp = it
+            }
+            val physW = safeBmp.width
+            val physH = safeBmp.height
+            val enc = ScreenCapture.encode(safeBmp)
+            val localOcr = OfflineOcrEngine.recognize(safeBmp)
+            if (findBlockedVisiblePkg(svc, app) != null || resolveForegroundPkg(svc, app) != pkg) {
+                return BuiltinTools.err("发送视觉识别前检测到隐私黑名单或应用切换，已拦截图片外发")
+            }
+            val cfg = app.configStore.load()
+            val llm = LlmClient(cfg)
             val prompt = ELEMENTS_PROMPT
                 .replace("\$SW", enc.scaledW.toString())
                 .replace("\$SH", enc.scaledH.toString())
@@ -184,27 +248,84 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
             val resp = llm.chatMessage(
                 listOf(ChatMsg(role = "user", contentParts = listOf(
                     ContentPart(type = "text", text = prompt),
-                    ContentPart(type = "image_url", imageUrl = ContentImage("data:image/jpeg;base64," + enc.b64)),
+                    ContentPart(type = "image_url", imageUrl = ContentImage("data:image/jpeg;base64,${enc.b64}")),
                 ))),
                 null,
             )
             val raw = resp.content.trim().ifEmpty { return BuiltinTools.err("视觉模型返回空内容，请重试") }
             val elements = extractElements(raw, enc.scaledW, enc.scaledH, physW, physH)
-            if (elements == null) {
-                if ('[' in raw) BuiltinTools.err("无法可靠解析视觉坐标，请重新截图识别")
-                else raw
-            }
-            else buildString {
-                append("页面：").append(elements.pageSummary).append('\n')
-                append("可点击元素（坐标已换算为屏幕物理像素，propose_plan 的 tap 直接使用）：\n")
-                for (e in elements.items) {
-                    append("- [${e.type}] ${e.text} → tap(${e.x}, ${e.y})\n")
+                ?: return if ('[' in raw) BuiltinTools.err("无法可靠解析视觉坐标，请重新截图识别") else raw
+            val verifiedList = reverifyCandidatesWithOcr(elements.items, localOcr, physW, physH).toMutableList()
+            if (targetHint.isNotEmpty() && findBlockedVisiblePkg(svc, app) == null && resolveForegroundPkg(svc, app) == pkg) {
+                val candIdx = pickCandidateForHint(verifiedList, targetHint)
+                if (candIdx >= 0) {
+                    refineWithCropBox(svc, pkg, llm, safeBmp, verifiedList[candIdx], targetHint)?.let { (rx, ry) ->
+                        verifiedList[candIdx] = verifiedList[candIdx].copy(x = rx, y = ry, verified = true)
+                    }
                 }
             }
+            return buildString {
+                append("页面：").append(elements.pageSummary).append('\n')
+                append("可点击元素（坐标已换算为屏幕物理像素，propose_plan 的 tap 直接使用）：\n")
+                for (e in verifiedList) {
+                    append("- [").append(e.type).append("] ").append(e.text)
+                    if (e.verified) append(" [已复核]")
+                    append(" → tap(").append(e.x).append(", ").append(e.y).append(")\n")
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            BuiltinTools.err("视觉转述失败: " + (e.message ?: "未知错误"))
+            return BuiltinTools.err("视觉转述失败: " + (e.message ?: "未知错误"))
+        } finally {
+            if (redactedBmp != null && redactedBmp !== bmp && !redactedBmp!!.isRecycled) redactedBmp!!.recycle()
+            if (!bmp.isRecycled) bmp.recycle()
         }
+    }
+
+    private suspend fun refineWithCropBox(
+        svc: ScreenSenseService,
+        expectedPkg: String,
+        llm: LlmClient,
+        bmp: Bitmap,
+        cand: GroundedElement,
+        targetHint: String,
+    ): Pair<Int, Int>? {
+        val cropped = ScreenCapture.cropWithRedBox(bmp, cand.x, cand.y, cand.w, cand.h) ?: return null
+        if (findBlockedVisiblePkg(svc, app) != null || resolveForegroundPkg(svc, app) != expectedPkg) {
+            return null
+        }
+        val prompt = VERIFY_BOX_PROMPT
+            .replace("\$CW", cropped.cropW.toString())
+            .replace("\$CH", cropped.cropH.toString())
+            .replace("\$HINT", targetHint)
+        val verifyResp = runCatching {
+            llm.chatMessage(
+                listOf(ChatMsg(role = "user", contentParts = listOf(
+                    ContentPart(type = "text", text = prompt),
+                    ContentPart(type = "image_url", imageUrl = ContentImage("data:image/jpeg;base64,${cropped.encoded.b64}")),
+                ))),
+                null,
+            )
+        }.getOrNull() ?: return null
+        return parseVerifyResponse(
+            verifyResp.content,
+            cropped.cropLeft,
+            cropped.cropTop,
+            cropped.cropW,
+            cropped.cropH,
+            bmp.width,
+            bmp.height,
+            origX = cand.x,
+            origY = cand.y,
+        )
+    }
+
+    private fun parseTargetHint(argsJson: String): String = try {
+        val obj = Json.parseToJsonElement(argsJson) as? JsonObject
+        ((obj?.get("target_hint") as? JsonPrimitive)?.content ?: "").trim()
+    } catch (_: Exception) {
+        ""
     }
 }
 

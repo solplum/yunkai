@@ -64,6 +64,8 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.navigation.compose)
     implementation(libs.core.ktx)
+    implementation(libs.mlkit.text.recognition)
+    implementation(libs.mlkit.text.recognition.chinese)
     // 库自带 Baseline Profile 的安装器：Compose/Room 热路径 AOT 预编译，冷启动首滑不再 JIT 抖动
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     testImplementation(libs.junit)

@@ -149,6 +149,13 @@ class ConfigStore(
         editStore { p -> p[K_SCREEN_SENSE] = on }
     }
 
+    suspend fun getClipboardInputFallback(): Boolean =
+        ctx.dataStore.data.first()[K_CLIPBOARD_INPUT_FALLBACK] ?: false
+
+    suspend fun setClipboardInputFallback(on: Boolean) {
+        editStore { p -> p[K_CLIPBOARD_INPUT_FALLBACK] = on }
+    }
+
     // ── 悬浮球长期开关（2026-10-02）：与「拖底删除圈」的单次隐藏（sessionHidden，内存态）
     // 分层——这里管"球存不存在"（持久），那边管"本次要不要看到"。默认开（存量用户不丢球）──
     val ballEnabledFlow: Flow<Boolean> = ctx.dataStore.data.map { it[K_BALL_ENABLED] ?: true }
@@ -267,5 +274,6 @@ class ConfigStore(
         private val K_SCREEN_BLACKLIST = stringSetPreferencesKey("screenBlacklistUser")
         private val K_PANEL_OPACITY = stringPreferencesKey("panelOpacity")
         private val K_CONFIRM_MODE = stringPreferencesKey("confirmMode")
+        private val K_CLIPBOARD_INPUT_FALLBACK = booleanPreferencesKey("clipboardInputFallback")
     }
 }

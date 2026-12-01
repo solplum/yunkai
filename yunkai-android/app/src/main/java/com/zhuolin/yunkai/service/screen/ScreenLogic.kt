@@ -12,6 +12,14 @@ data class ScreenNode(
     val cy: Int,
     val clickable: Boolean,
     val isPassword: Boolean,
+    val left: Int = cx,
+    val top: Int = cy,
+    val right: Int = cx,
+    val bottom: Int = cy,
+    val editable: Boolean = false,
+    val focused: Boolean = false,
+    val checked: Boolean = false,
+    val selected: Boolean = false,
 )
 
 object ScreenFormat {
@@ -19,11 +27,12 @@ object ScreenFormat {
     const val MIN_TEXT_NODES = 5
 
     // 快照 → 控件清单文本（模型可读 + 坐标可锚定）。密码框只出标记不出值。
-    fun format(pkg: String, nodes: List<ScreenNode>): String {
+    fun format(pkg: String, nodes: List<ScreenNode>, sourceNote: String = ""): String {
         val sb = StringBuilder()
         sb.append("当前应用: ").append(pkg)
-        sb.append("（可读文本节点 ").append(nodes.count { it.text.isNotEmpty() }).append(" 个）")
-        sb.append('\n')
+        sb.append("（可读文本节点 ").append(nodes.count { it.text.isNotEmpty() }).append(" 个")
+        if (sourceNote.isNotEmpty()) sb.append("，").append(sourceNote)
+        sb.append("）\n")
         var i = 0
         for (n in nodes) {
             i++

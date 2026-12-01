@@ -160,7 +160,9 @@ private suspend fun ChatViewModel.startGeneration(
         // 门0 W-C3：附件抽取（PDF/docx 解压解析）与图片压缩是大 IO，挂 IO 线程防主线程 ANR
         val parts: List<ContentPart>? = if (items.isEmpty()) null else buildList<ContentPart> {
             val txtParts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                items.filter { !it.isImage }.map { ChatAttachments.readAttachment(context, it.uri, it.name) }
+                items.filter { !it.isImage }.map {
+                    ChatAttachments.formatAttachmentForPrompt(it.name, ChatAttachments.readAttachment(context, it.uri, it.name))
+                }
             }
             val fullText = listOf(q) + txtParts
             if (fullText.any { it.isNotBlank() }) {
