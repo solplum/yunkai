@@ -6,6 +6,7 @@ import com.zhuolin.yunkai.model.ChatMsg
 import com.zhuolin.yunkai.model.ContentImage
 import com.zhuolin.yunkai.model.ContentPart
 import com.zhuolin.yunkai.service.LlmClient
+import com.zhuolin.yunkai.service.skill.TrajectoryRecorder
 import com.zhuolin.yunkai.service.tools.AgentTool
 import com.zhuolin.yunkai.service.tools.BuiltinTools
 import kotlinx.coroutines.CancellationException
@@ -29,7 +30,17 @@ private const val VERIFY_BOX_PROMPT =
     "请判断红框中心是否准确落在该目标控件可点击区域内，只输出一行 JSON：\n" +
     "若准确：{\"confirmed\":true}；若偏离：{\"confirmed\":false,\"x\":该控件在该局部图中的准确中心x,\"y\":准确中心y}"
 
-private suspend fun resolveForegroundPkg(svc: ScreenSenseService, app: YunkaiApp): String {
+private suspend fun resolveForegroundPkg(
+    svc: ScreenSenseService,
+    app: YunkaiApp,
+    virtualTrack: Boolean,
+    snap: com.zhuolin.yunkai.service.screen.virtual.VirtualDisplaySession?,
+): String {
+    if (virtualTrack) {
+        val s = snap ?: return ""
+        if (!s.isAlive()) return ""
+        return svc.readDisplay(s.displayId)?.first ?: app.virtualDisplayController.topPackage(s).orEmpty()
+    }
     val p = withContext(Dispatchers.IO) { svc.readForeground() }?.first ?: ""
     if (com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground &&
         (p.isEmpty() || p == app.packageName)
@@ -39,10 +50,15 @@ private suspend fun resolveForegroundPkg(svc: ScreenSenseService, app: YunkaiApp
     return p
 }
 
-private suspend fun findBlockedVisiblePkg(svc: ScreenSenseService, app: YunkaiApp): String? {
+private suspend fun inspectPrivacyAndBlock(
+    svc: ScreenSenseService,
+    app: YunkaiApp,
+    displayId: Int,
+): Pair<DisplayPrivacyInspection, String?> {
     val userBl = app.configStore.getUserBlacklist()
-    val visible = withContext(Dispatchers.IO) { svc.visibleAppPackages() }
-    return visible.firstOrNull { ScreenBlacklist.isBlocked(it, userBl) }
+    val inspection = withContext(Dispatchers.IO) { svc.inspectDisplayPrivacy(displayId) }
+    val blocked = inspection.visiblePkgs.firstOrNull { ScreenBlacklist.isBlocked(it, userBl) }
+    return inspection to blocked
 }
 
 class ListAppsTool(private val app: YunkaiApp) : AgentTool() {
@@ -78,7 +94,10 @@ class ListAppsTool(private val app: YunkaiApp) : AgentTool() {
     }
 }
 
-class OpenAppTool(private val app: YunkaiApp) : AgentTool() {
+class OpenAppTool(
+    private val app: YunkaiApp,
+    private val recorder: TrajectoryRecorder? = null,
+) : AgentTool() {
     override val name = "open_app"
     override val description = "打开手机上的某个应用。参数 pkg 填应用包名（可先 list_apps 查询）。" +
         "打开成功后应用到前台，随后的 read_screen/capture_screen 读到的就是它的页面。"
@@ -88,6 +107,48 @@ class OpenAppTool(private val app: YunkaiApp) : AgentTool() {
     override suspend fun execute(argsJson: String): String = withContext(Dispatchers.IO) {
         val arg = parseOpenAppArg(argsJson)
         if (arg.isEmpty()) return@withContext BuiltinTools.err("缺少 pkg 参数")
+        app.virtualDisplayController.refreshTrack()
+        if (app.virtualDisplayController.isVirtualTrackSelected()) {
+            if (!app.virtualDisplayController.isVirtualModeActive()) {
+                return@withContext BuiltinTools.err("已开启后台独立屏增强模式，但 Shizuku / ADB 助手未连接（或系统低于 Android 14），已拒绝操作主屏")
+            }
+            return@withContext when (app.virtualDisplayController.openApp(arg)) {
+                com.zhuolin.yunkai.service.screen.virtual.VirtualLaunchResult.IN_USE_ON_MAIN ->
+                    BuiltinTools.err("应用 $arg 正在主屏前台使用，后台独立屏已拒绝抢占，请切离主屏该应用后重试")
+                com.zhuolin.yunkai.service.screen.virtual.VirtualLaunchResult.IN_USE_BY_OTHER ->
+                    BuiltinTools.err("应用 $arg 正在另一块独立屏使用中，请稍后重试")
+                com.zhuolin.yunkai.service.screen.virtual.VirtualLaunchResult.NOT_FOUND ->
+                    BuiltinTools.err("未找到可打开的应用: $arg（可先 list_apps 查包名）")
+                com.zhuolin.yunkai.service.screen.virtual.VirtualLaunchResult.UNAVAILABLE,
+                com.zhuolin.yunkai.service.screen.virtual.VirtualLaunchResult.ERROR ->
+                    BuiltinTools.err("后台独立屏打开 $arg 失败，请检查 Shizuku/ADB 连接或重试")
+                com.zhuolin.yunkai.service.screen.virtual.VirtualLaunchResult.OK -> {
+                    val launched = app.virtualDisplayController.currentSession()
+                    var taskReady = false
+                    if (launched != null) {
+                        val a11y = ScreenSenseService.instance
+                        for (attempt in 0 until 16) {
+                            kotlinx.coroutines.delay(250)
+                            if (app.virtualDisplayController.isTargetReady(arg, launched.generation)) {
+                                taskReady = true
+                                val windowAttached = a11y == null || (
+                                    a11y.readDisplay(launched.displayId)?.first == arg &&
+                                        a11y.inspectDisplayPrivacy(launched.displayId).available
+                                    )
+                                if (windowAttached) break
+                            }
+                        }
+                    }
+                    if (!taskReady) {
+                        val curPkg = app.virtualDisplayController.topPackage(launched) ?: "未知"
+                        BuiltinTools.err("后台独立屏打开 $arg 超时，当前顶部应用为 $curPkg，请重试或读屏确认")
+                    } else {
+                        recorder?.recordOpenApp(arg)
+                        "{\"opened\":\"$arg\",\"display\":\"virtual\",\"note\":\"已在后台独立屏打开，请用 read_screen 或 capture_screen 读取其当前页面\"}"
+                    }
+                }
+            }
+        }
         val pm = app.packageManager
         val launch = pm.getLaunchIntentForPackage(arg)
             ?: return@withContext BuiltinTools.err("未找到可打开的应用: $arg（可先 list_apps 查包名）")
@@ -111,6 +172,7 @@ class OpenAppTool(private val app: YunkaiApp) : AgentTool() {
             } else {
                 kotlinx.coroutines.delay(1500)
             }
+            recorder?.recordOpenApp(arg)
             "{\"opened\":\"$arg\",\"note\":\"已打开，请用 read_screen 或 capture_screen 读取其当前页面\"}"
         } catch (e: Exception) {
             BuiltinTools.err("打开失败: " + (e.message ?: "未知错误"))
@@ -129,14 +191,32 @@ class ReadScreenTool(private val app: YunkaiApp) : AgentTool() {
     override suspend fun execute(argsJson: String): String {
         val svc = ScreenSenseService.instance
             ?: return BuiltinTools.err("无障碍服务未开启：请在云开设置→屏幕感知中开启无障碍读屏")
-        var cur = withContext(Dispatchers.IO) { svc.readForeground() }
-        if (cur == null) {
+        app.virtualDisplayController.refreshTrack()
+        val virtualTrack = app.virtualDisplayController.isVirtualTrackSelected()
+        val snap = if (virtualTrack) {
+            app.virtualDisplayController.currentSession()
+                ?: return BuiltinTools.err("后台独立屏尚未创建或已断开，请先调用 open_app 打开目标应用")
+        } else {
+            null
+        }
+        val displayId = snap?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+        var cur = withContext(Dispatchers.IO) {
+            if (virtualTrack) svc.readDisplay(displayId) else svc.readForeground()
+        }
+        if (virtualTrack) {
+            for (attempt in 0 until 8) {
+                val priv = withContext(Dispatchers.IO) { svc.inspectDisplayPrivacy(displayId) }
+                if (cur != null && priv.available) break
+                kotlinx.coroutines.delay(250)
+                cur = withContext(Dispatchers.IO) { svc.readDisplay(displayId) }
+            }
+        } else if (cur == null) {
             kotlinx.coroutines.delay(350)
             cur = withContext(Dispatchers.IO) { svc.readForeground() }
         }
-        var pkg = cur?.first ?: ""
+        var pkg = cur?.first ?: if (virtualTrack) app.virtualDisplayController.topPackage(snap).orEmpty() else ""
         var nodes = cur?.second
-        if (com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground &&
+        if (!virtualTrack && com.zhuolin.yunkai.ui.flash.FlashActivity.panelForeground &&
             (pkg.isEmpty() || pkg == app.packageName)
         ) {
             pkg = svc.panelTargetPkg() ?: ""
@@ -147,27 +227,45 @@ class ReadScreenTool(private val app: YunkaiApp) : AgentTool() {
         if (ScreenBlacklist.isBlocked(pkg, userBl)) {
             return BuiltinTools.err("应用 $pkg 在隐私黑名单中，默认不读取其内容（如需放行请在设置中调整）")
         }
-        findBlockedVisiblePkg(svc, app)?.let { blockedPkg ->
+        val (privacyBefore, blockedVisible) = inspectPrivacyAndBlock(svc, app, displayId)
+        blockedVisible?.let { blockedPkg ->
             return BuiltinTools.err("当前分屏或可见窗口包含隐私黑名单应用 $blockedPkg，拒绝读取（隐私保护）")
+        }
+        if (virtualTrack && !privacyBefore.available) {
+            return BuiltinTools.err("无法读取后台独立屏无障碍窗口列表，拒绝跳过隐私校验")
         }
         val isVisionKnown = ScreenRouteTable.isVisionRoute(pkg, app.configStore.getVisionLearned())
         val screenH = app.resources.displayMetrics.heightPixels
+        val preCapturedVirtualShot = if (virtualTrack) {
+            val s = app.virtualDisplayController.captureScreenDetailed(snap)
+            if (s is ScreenCaptureResult.SecureBlocked) {
+                app.virtualDisplayController.handoffSecureToMainScreen(snap, pkg)
+                return OcrSpatialMerger.secureScreenJson(pkg, s.reason)
+            }
+            s
+        } else {
+            null
+        }
         if (!isVisionKnown && nodes != null && !OcrSpatialMerger.needsOcrFallback(nodes, screenH)) {
+            (preCapturedVirtualShot as? ScreenCaptureResult.Ok)?.bitmap?.takeIf { !it.isRecycled }?.recycle()
             return ScreenFormat.format(pkg, nodes)
         }
-        when (val shot = withContext(Dispatchers.IO) { svc.captureScreenDetailed() }) {
-            is ScreenCaptureResult.SecureBlocked ->
+        val shot = preCapturedVirtualShot ?: withContext(Dispatchers.IO) { svc.captureScreenDetailed() }
+        when (shot) {
+            is ScreenCaptureResult.SecureBlocked -> {
+                if (virtualTrack) app.virtualDisplayController.handoffSecureToMainScreen(snap, pkg)
                 return OcrSpatialMerger.secureScreenJson(pkg, shot.reason)
+            }
             is ScreenCaptureResult.Ok -> {
                 val bmp = shot.bitmap
                 var workBmp: Bitmap? = null
                 try {
-                    val pkgAfter = resolveForegroundPkg(svc, app)
-                    if (pkgAfter != pkg || findBlockedVisiblePkg(svc, app) != null) {
+                    val pkgAfter = resolveForegroundPkg(svc, app, virtualTrack, snap)
+                    val (privacyAfter, blockedAfter) = inspectPrivacyAndBlock(svc, app, displayId)
+                    if (pkgAfter != pkg || blockedAfter != null || (virtualTrack && !privacyAfter.available)) {
                         return BuiltinTools.err("读屏期间前台应用发生切换或出现隐私窗口，已丢弃本次识别，请重试")
                     }
-                    val pwdRects = withContext(Dispatchers.IO) { svc.collectVisiblePasswordRects() }
-                    val ocrBmp = ScreenCapture.redactRects(bmp, pwdRects).also {
+                    val ocrBmp = ScreenCapture.redactRects(bmp, privacyAfter.passwordRects).also {
                         if (it !== bmp) workBmp = it
                     }
                     val ocrLines = OfflineOcrEngine.recognize(ocrBmp)
@@ -206,39 +304,60 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
     override suspend fun execute(argsJson: String): String {
         val svc = ScreenSenseService.instance
             ?: return BuiltinTools.err("无障碍服务未开启：请在云开设置→屏幕感知中开启无障碍读屏")
+        app.virtualDisplayController.refreshTrack()
+        val virtualTrack = app.virtualDisplayController.isVirtualTrackSelected()
+        val snap = if (virtualTrack) {
+            app.virtualDisplayController.currentSession()
+                ?: return BuiltinTools.err("后台独立屏尚未创建或已断开，请先调用 open_app 打开目标应用")
+        } else {
+            null
+        }
+        val displayId = snap?.displayId ?: android.view.Display.DEFAULT_DISPLAY
         val targetHint = parseTargetHint(argsJson)
         val userBl = app.configStore.getUserBlacklist()
-        val pkg = resolveForegroundPkg(svc, app)
+        val pkg = resolveForegroundPkg(svc, app, virtualTrack, snap)
         if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用，拒绝截屏（隐私保护）")
-        if (ScreenBlacklist.isBlocked(pkg, userBl) || findBlockedVisiblePkg(svc, app) != null) {
-            return BuiltinTools.err("当前屏幕含隐私黑名单应用，默认不截取其内容")
+        val (privacyBefore, blockedBefore) = inspectPrivacyAndBlock(svc, app, displayId)
+        if (ScreenBlacklist.isBlocked(pkg, userBl) || blockedBefore != null || (virtualTrack && !privacyBefore.available)) {
+            return BuiltinTools.err("当前屏幕含隐私黑名单应用或无法完成窗口隐私校验，拒绝截屏")
         }
-        val shot = withContext(Dispatchers.IO) { svc.captureScreenDetailed() }
+        val shot = if (virtualTrack) {
+            app.virtualDisplayController.captureScreenDetailed(snap)
+        } else {
+            withContext(Dispatchers.IO) { svc.captureScreenDetailed() }
+        }
         val bmp = when (shot) {
-            is ScreenCaptureResult.SecureBlocked ->
+            is ScreenCaptureResult.SecureBlocked -> {
+                if (virtualTrack) app.virtualDisplayController.handoffSecureToMainScreen(snap, pkg)
                 return OcrSpatialMerger.secureScreenJson(pkg, shot.reason)
+            }
             is ScreenCaptureResult.Failed ->
                 return BuiltinTools.err("截屏失败：${shot.reason}")
             is ScreenCaptureResult.Ok -> shot.bitmap
         }
         var redactedBmp: Bitmap? = null
         try {
-            val pkgAfter = resolveForegroundPkg(svc, app)
-            if (pkgAfter != pkg || findBlockedVisiblePkg(svc, app) != null) {
+            val pkgAfter = resolveForegroundPkg(svc, app, virtualTrack, snap)
+            val (privacyAfter, blockedAfter) = inspectPrivacyAndBlock(svc, app, displayId)
+            if (pkgAfter != pkg || blockedAfter != null || (virtualTrack && !privacyAfter.available)) {
                 return BuiltinTools.err("截屏期间前台应用发生切换或出现隐私窗口，已丢弃本次截图，请重试")
             }
-            val pwdRects = withContext(Dispatchers.IO) { svc.collectVisiblePasswordRects() }
-            val safeBmp = ScreenCapture.redactRects(bmp, pwdRects).also {
+            val safeBmp = ScreenCapture.redactRects(bmp, privacyAfter.passwordRects).also {
                 if (it !== bmp) redactedBmp = it
             }
             val physW = safeBmp.width
             val physH = safeBmp.height
             val enc = ScreenCapture.encode(safeBmp)
             val localOcr = OfflineOcrEngine.recognize(safeBmp)
-            if (findBlockedVisiblePkg(svc, app) != null || resolveForegroundPkg(svc, app) != pkg) {
+            val (_, blockedBeforeSend) = inspectPrivacyAndBlock(svc, app, displayId)
+            if (blockedBeforeSend != null || resolveForegroundPkg(svc, app, virtualTrack, snap) != pkg) {
                 return BuiltinTools.err("发送视觉识别前检测到隐私黑名单或应用切换，已拦截图片外发")
             }
             val cfg = app.configStore.load()
+            val visionModel = com.zhuolin.yunkai.service.llm.ModelRoleRouter.pick(
+                cfg,
+                com.zhuolin.yunkai.service.llm.ModelRole.VISION,
+            )
             val llm = LlmClient(cfg)
             val prompt = ELEMENTS_PROMPT
                 .replace("\$SW", enc.scaledW.toString())
@@ -251,15 +370,19 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
                     ContentPart(type = "image_url", imageUrl = ContentImage("data:image/jpeg;base64,${enc.b64}")),
                 ))),
                 null,
+                model = visionModel,
             )
             val raw = resp.content.trim().ifEmpty { return BuiltinTools.err("视觉模型返回空内容，请重试") }
             val elements = extractElements(raw, enc.scaledW, enc.scaledH, physW, physH)
                 ?: return if ('[' in raw) BuiltinTools.err("无法可靠解析视觉坐标，请重新截图识别") else raw
             val verifiedList = reverifyCandidatesWithOcr(elements.items, localOcr, physW, physH).toMutableList()
-            if (targetHint.isNotEmpty() && findBlockedVisiblePkg(svc, app) == null && resolveForegroundPkg(svc, app) == pkg) {
+            val (privacyRefine, blockedRefine) = inspectPrivacyAndBlock(svc, app, displayId)
+            if (targetHint.isNotEmpty() && blockedRefine == null && (!virtualTrack || privacyRefine.available) &&
+                resolveForegroundPkg(svc, app, virtualTrack, snap) == pkg
+            ) {
                 val candIdx = pickCandidateForHint(verifiedList, targetHint)
                 if (candIdx >= 0) {
-                    refineWithCropBox(svc, pkg, llm, safeBmp, verifiedList[candIdx], targetHint)?.let { (rx, ry) ->
+                    refineWithCropBox(svc, pkg, virtualTrack, snap, llm, visionModel, safeBmp, verifiedList[candIdx], targetHint)?.let { (rx, ry) ->
                         verifiedList[candIdx] = verifiedList[candIdx].copy(x = rx, y = ry, verified = true)
                     }
                 }
@@ -286,13 +409,18 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
     private suspend fun refineWithCropBox(
         svc: ScreenSenseService,
         expectedPkg: String,
+        virtualTrack: Boolean,
+        snap: com.zhuolin.yunkai.service.screen.virtual.VirtualDisplaySession?,
         llm: LlmClient,
+        visionModel: String,
         bmp: Bitmap,
         cand: GroundedElement,
         targetHint: String,
     ): Pair<Int, Int>? {
         val cropped = ScreenCapture.cropWithRedBox(bmp, cand.x, cand.y, cand.w, cand.h) ?: return null
-        if (findBlockedVisiblePkg(svc, app) != null || resolveForegroundPkg(svc, app) != expectedPkg) {
+        val displayId = snap?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+        val (_, blocked) = inspectPrivacyAndBlock(svc, app, displayId)
+        if (blocked != null || resolveForegroundPkg(svc, app, virtualTrack, snap) != expectedPkg) {
             return null
         }
         val prompt = VERIFY_BOX_PROMPT
@@ -306,6 +434,7 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
                     ContentPart(type = "image_url", imageUrl = ContentImage("data:image/jpeg;base64,${cropped.encoded.b64}")),
                 ))),
                 null,
+                model = visionModel,
             )
         }.getOrNull() ?: return null
         return parseVerifyResponse(
@@ -329,10 +458,14 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
     }
 }
 
-fun createScreenTools(app: YunkaiApp, isRoundCancelled: () -> Boolean = { false }): List<AgentTool> = listOf(
+fun createScreenTools(
+    app: YunkaiApp,
+    recorder: TrajectoryRecorder? = null,
+    isRoundCancelled: () -> Boolean = { false },
+): List<AgentTool> = listOf(
     ListAppsTool(app),
-    OpenAppTool(app),
+    OpenAppTool(app, recorder),
     ReadScreenTool(app),
     CaptureScreenTool(app),
-    PlanTool(app, isRoundCancelled),
+    PlanTool(app, isRoundCancelled, recorder),
 )

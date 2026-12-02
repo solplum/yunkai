@@ -150,6 +150,9 @@ data class AppConfig(
     // 忆枢任务步数三档（协议 §2 MAX_STEPS_OPTIONS 10/25/50，默认 25）：M3 进设置 UI；
     // 非法值由 ConfigStore.load 收敛回默认
     var maxSteps: Int = 25,
+    var apiProtocol: String = "auto",
+    var visionModel: String = "",
+    var lightModel: String = "",
 )
 
 // Agent 技能配方：skills 表一行（内置 eli5 与用户自建技能共用）
@@ -159,7 +162,20 @@ data class AgentSkill(
     val description: String = "",
     val content: String = "",
     val builtin: Boolean = false,
-)
+    val status: String = STATUS_ACTIVE,
+    val source: String = SOURCE_MANUAL,
+    val targetPkg: String = "",
+) {
+    val isActive: Boolean get() = status == STATUS_ACTIVE
+
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_ACTIVE = "active"
+        const val SOURCE_MANUAL = "manual"
+        const val SOURCE_BUILTIN = "builtin"
+        const val SOURCE_TRAJECTORY = "trajectory"
+    }
+}
 
 // 搜索路由的可用形态（备胎轨道 SearchRouter 用；现役链路不经过它）
 enum class NetMode { BUILTIN, EXTERNAL, NONE }

@@ -19,3 +19,9 @@
 
 # PDFBox 可选 JPEG2000 编解码器（未打包依赖；文字抽取用不到 JPX 图像）
 -dontwarn com.gemalto.jp2.**
+
+# Phase 2 后台独立屏（Shizuku UserService 无参构造 + ADB app_process main + AIDL 接口）
+-keep class com.zhuolin.yunkai.service.screen.virtual.VirtualScreenShellService { *; }
+-keep class com.zhuolin.yunkai.service.screen.virtual.VirtualShellMain { *; }
+-keep class com.zhuolin.yunkai.service.screen.virtual.IVirtualScreenShell { *; }
+-keep class com.zhuolin.yunkai.service.screen.virtual.IVirtualScreenShell$Stub { *; }

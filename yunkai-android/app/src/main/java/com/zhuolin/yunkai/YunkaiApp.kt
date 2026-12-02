@@ -32,7 +32,10 @@ class YunkaiApp : Application() {
     val memoryStore: MemoryStore by lazy { RoomMemoryStore(db) }
     val taskStateDao by lazy { db.taskStateDao() }   // M3 继续任务：到顶轨迹存取
     val chatViewModel: ChatViewModel by lazy { ChatViewModel(this) }   // 全局共享对话大脑（悬浮球面板与主界面同一实例）
-    private val layeredTextInput by lazy { com.zhuolin.yunkai.service.screen.AndroidLayeredTextInput(this) }
+    val virtualDisplayController by lazy { com.zhuolin.yunkai.service.screen.virtual.VirtualDisplayController(this) }
+    private val layeredTextInput by lazy {
+        com.zhuolin.yunkai.service.screen.AndroidLayeredTextInput(this, virtualDisplayController.directTextInjector)
+    }
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -44,13 +47,51 @@ class YunkaiApp : Application() {
             journal = com.zhuolin.yunkai.service.screen.FileOperationJournal(
                 File(filesDir, "screen-operation.pending")),
             targetReady = { target ->
-                target.isNotBlank() && com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
-                    ?.activeActionPackage() == target
+                if (virtualDisplayController.isVirtualTrackSelected()) {
+                    virtualDisplayController.isTargetReady(target)
+                } else {
+                    target.isNotBlank() && com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
+                        ?.activeActionPackage() == target
+                }
             },
             postActionVerifier = com.zhuolin.yunkai.service.screen.AndroidPostActionVerifier(this),
             sensitiveChecker = sens@{ action ->
+                virtualDisplayController.refreshTrack()
+                val virtualTrack = virtualDisplayController.isVirtualTrackSelected()
                 val svc = com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
                     ?: return@sens "读不到当前页面（无障碍未开启），保守视为敏感"
+                if (virtualTrack) {
+                    if (action is com.zhuolin.yunkai.service.screen.WriteAction.OpenApp) {
+                        val userBl = configStore.getUserBlacklist()
+                        if (com.zhuolin.yunkai.service.screen.ScreenBlacklist.isBlocked(action.pkg, userBl)) {
+                            return@sens "目标应用在隐私黑名单"
+                        }
+                        val curSession = virtualDisplayController.currentSession() ?: return@sens null
+                        val curFg = svc.readDisplay(curSession.displayId)
+                            ?: virtualDisplayController.topPackage(curSession)?.let { it to emptyList() }
+                            ?: return@sens null
+                        return@sens com.zhuolin.yunkai.service.screen.evaluateSensitiveAction(
+                            action = action,
+                            selfPkg = packageName,
+                            foreground = curFg,
+                            panelTargetPkg = null,
+                            userBlacklist = userBl,
+                            panelOccluding = false,
+                        )
+                    }
+                    val snap = virtualDisplayController.currentSession()
+                        ?: return@sens "后台独立屏未就绪或连接已断开，保守拦截"
+                    val fg = svc.readDisplay(snap.displayId)
+                        ?: virtualDisplayController.topPackage(snap)?.let { it to emptyList() }
+                    return@sens com.zhuolin.yunkai.service.screen.evaluateSensitiveAction(
+                        action = action,
+                        selfPkg = packageName,
+                        foreground = fg,
+                        panelTargetPkg = null,
+                        userBlacklist = configStore.getUserBlacklist(),
+                        panelOccluding = false,
+                    )
+                }
                 val fg = svc.readForeground() ?: run {
                     kotlinx.coroutines.delay(150)
                     svc.readForeground()
@@ -65,6 +106,14 @@ class YunkaiApp : Application() {
                 )
             },
             executor = exec@{ action ->
+                virtualDisplayController.refreshTrack()
+                if (virtualDisplayController.isVirtualTrackSelected()) {
+                    return@exec virtualDisplayController.executeAction(
+                        action,
+                        writePlanExecutor.lastTargetPkg,
+                        writePlanExecutor.resumedFromPause,
+                    )
+                }
                 val svc = com.zhuolin.yunkai.service.screen.ScreenSenseService.instance
                     ?: return@exec ActionOutcome.TARGET_UNAVAILABLE
                 if (checkTargetForeground(action, writePlanExecutor.lastTargetPkg, svc.activeActionPackage()) != TargetForeground.MATCH) {

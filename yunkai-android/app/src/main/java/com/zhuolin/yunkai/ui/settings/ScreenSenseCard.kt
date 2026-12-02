@@ -4,14 +4,17 @@ package com.zhuolin.yunkai.ui.settings
 // 总开关 + 无障碍状态行（1.5s 轮询）+ 屏蔽应用管理入口 + 悬浮球长期开关。
 // 写入全部挂 appScope（W-B3 同族：页面退出不丢写入）。
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +27,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zhuolin.yunkai.YunkaiApp
 import com.zhuolin.yunkai.service.screen.ScreenSenseService
+import com.zhuolin.yunkai.service.screen.virtual.ExecutionTrack
+import com.zhuolin.yunkai.service.screen.virtual.ShellTransport
+import com.zhuolin.yunkai.store.ConfigStore
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
 import com.zhuolin.yunkai.ui.theme.TextFaint
 import kotlinx.coroutines.delay
@@ -139,6 +145,64 @@ internal fun ScreenSenseCard() {
                 fontSize = 12.sp,
                 color = TextFaint,
             )
+
+            var virtualStatus by remember { mutableStateOf(app.virtualDisplayController.status()) }
+            var virtualEnabled by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                virtualEnabled = app.configStore.getExecutionTrack() == ConfigStore.EXECUTION_TRACK_VIRTUAL
+                virtualStatus = app.virtualDisplayController.status()
+            }
+            DisposableEffect(Unit) {
+                val listener = { virtualStatus = app.virtualDisplayController.status() }
+                app.virtualDisplayController.addStatusListener(listener)
+                onDispose { app.virtualDisplayController.removeStatusListener(listener) }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                Text("后台独立屏增强模式（API 34+）", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = virtualEnabled,
+                    enabled = virtualStatus.apiSupported,
+                    onCheckedChange = { on ->
+                        virtualEnabled = on
+                        val track = if (on) ExecutionTrack.BACKGROUND_VIRTUAL else ExecutionTrack.MAIN_A11Y
+                        app.virtualDisplayController.onTrackUpdated(track)
+                        app.appScope.launch { app.configStore.setExecutionTrack(track.wire) }
+                    },
+                )
+            }
+            val transportLabel = when {
+                !virtualStatus.apiSupported -> "当前系统低于 Android 14，仅支持无障碍主屏"
+                virtualStatus.transport == ShellTransport.SHIZUKU ->
+                    "Shizuku 已连接" + if (virtualStatus.displayId > 0) "（屏 #${virtualStatus.displayId}）" else ""
+                virtualStatus.transport == ShellTransport.ADB_HELPER ->
+                    "ADB 助手已连接" + if (virtualStatus.displayId > 0) "（屏 #${virtualStatus.displayId}）" else ""
+                else -> "未连接（请授权 Shizuku / 启动 ADB 助手，或关闭以使用主屏）"
+            }
+            Text("执行通道：$transportLabel", fontSize = 12.sp, color = TextFaint)
+            if (virtualEnabled && virtualStatus.apiSupported) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(onClick = {
+                        val ok = app.virtualDisplayController.requestShizukuPermission()
+                        val msg = if (ok) "已检查/请求 Shizuku 授权" else "未检测到 Shizuku 服务运行"
+                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text("授权 Shizuku", fontSize = 12.sp) }
+                    OutlinedButton(onClick = {
+                        app.virtualDisplayController.copyAdbCommand()
+                        android.widget.Toast.makeText(context, "已复制无线 ADB 助手启动命令", android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text("复制无线 ADB 命令", fontSize = 12.sp) }
+                }
+                if (virtualStatus.displayId > 0) {
+                    TextButton(onClick = { app.virtualDisplayController.releaseSession() }) {
+                        Text("释放后台虚拟屏", color = glass.accent, fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 

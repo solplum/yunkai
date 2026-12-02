@@ -94,10 +94,16 @@ flowchart LR
 3. **自绘/WebView 分层输入与附件提示注入防护**：`TextInputLayer` 预留 `DirectTextInjector`（Phase 2 免剪贴板注入钩子），放宽 `ACTION_SET_TEXT` 回读判定（前后变化 + 局部裁剪 OCR 复核，剔除截断误判）并新增设置项默认关闭的「自绘/网页输入框剪贴板回退」（`ConfigStore.clipboardInputFallback` + `ScreenSenseCard`，严格校验证明原剪贴板可读 + `PrivacyGate(STRICT)` + `ScreenGuard` + `borrowLabel` 所有权校验 + `EXTRA_IS_SENSITIVE` + `NonCancellable` 还原）；`ChatAttachments` + `ChatViewModelSend` 为文档附件提取文本统一前缀 `AgentLoop.UNTRUSTED_TOOL_PREFIX`。
 4. **Codex 协同审查与端到端实证**：经 `lzl-codex`（`gpt-6.2-astra` `xhigh`、`read-only`，`session_id=01a231cb-7bf9-7a10-ab33-6a914eb2f845`）审查 25 项意见，主会话逐条实码裁决采纳修复 23 项、驳回 2 项（`P1-04` 系统 A11y 无 `FLAG_SECURE` 字段且强行每步截屏触发 OS 1fps `code=3` 限流；`P1-10` 同包页内跳转不可一刀切判弹窗）；全量 `testDebugUnitTest --rerun-tasks assembleDebug` 通过（`40` 文件、`306/306` 用例零失败，含 `DeepSeekChainTest` `LLM_CHAIN_OK`）；模拟器端到端实证通过（`.audit/evidence/phase1/`：`01_ocr_canvas_result.png` 双语 Canvas `A11y+本地OCR`、 `02_flag_secure_takeover.png`/`02b_flag_secure_chat.png` 无痕页 `FLAG_SECURE` 零传图接管、`03_no_effect_replan.png` 设置首页 `no_effect` 中止旧坐标并重规划打开 `Network & internet`、`04a`/`04b`/`04c_layered_input.png` 开关与 Chrome `form.html` 分层输入 `CloudOpen2026`、`05_deepseek_live.png` 真实 DeepSeek 密文联调）。
 
+### Phase 2 后台独立屏 + 轨迹转技能 + 多模型原生协议已收口（2026-12-02，Android 15 / API 35 `pixel_test`）
+1. **双轨执行与后台独立屏（API 34+）**：保留免电脑纯无障碍默认档，新增 Shizuku / 无线 ADB（`VirtualShellMain` UID-2000 `IVirtualScreenShell` AIDL + 单次 `VirtualShellNonceGate` 握手）与隔离 `VirtualDisplay`（`VirtualDisplayController` / `VirtualDisplaySession`）增强档；主屏前台并发冲突拒绝抢占（`IN_USE_ON_MAIN`）、免剪贴板文本注入（`VirtualDirectTextInjector`）、后台 `FLAG_SECURE` 检测自动释放虚拟屏并切回主屏弹独立人工接管通知（`ScreenNotify.notifyTakeover`，`ID_TAKEOVER=4004` 与回合总结通知 `4002` 隔离）。
+2. **轨迹蒸馏为 SOP 技能**：`TrajectoryRecorder` + `TrajectoryDistiller` 在多步屏幕任务完成后经轻量模型抽取脱敏动作骨架与避坑经验，经 `PrivacyGate(STRICT)` 二次脱敏与坐标剥离写入 Room v8（`MIGRATION_7_8`）`pending` 草稿；`SkillManageScreen` 支持「通过启用」/「丢弃」，仅 `active` 技能参与 `@技能` 与自动路由复用。
+3. **多模型原生协议与角色路由**：新增 `ModelAdapter` 原生适配 OpenAI（`/chat/completions`）、Anthropic（`/v1/messages`）与 Gemini（`:generateContent` / `:streamGenerateContent`），并将智谱专属 `longModel` 泛化为 `MAIN` / `VISION` / `LIGHT` 三角色路由（`ModelConfigCard`、`ConfigStore`、`LlmClient`）。
+4. **Codex 协同审查与端到端实证**：Wave 2（2A）经 `lzl-codex`（`gpt-6.2-astra` `xhigh`，`session_id=01a2322e-d4d2-7241-b571-61aa8553febc`）审查 14 项问题并逐一修复闭环（含 `ModelConfigCard` / `YunkaiApp` / `ScreenTools` / `VirtualDisplayController` / `AndroidPostActionVerifier` / `ScreenNotify` 等 E2E 实测发现的 6 处运行时缺陷）；Wave 1（2B/2C）经 `gpt-6.2-sol` `high`（`session_id=01a2322e-ee00-79d3-92cc-cf45b1a77a55`）复核并裁决；离线全量 `testDebugUnitTest --rerun-tasks assembleDebug` 通过（`43` 套件、`344/344` 用例零失败，含 `DeepSeekChainTest` `LLM_CHAIN_OK`）；模拟器实证通过 `.audit/evidence/phase2/`（`00_deepseek_live.png`、`00_model_config_fixed.png`、`01_anthropic_reply.png`、`02_gemini_reply.png`、`03_pending_sop.png`、`04_active_sop.png`、`04b_sop_reused.png`、`05_vd_connected.png`、`06_vd_background_exec.png`、`07_vd_secure_takeover.png`）。
+
 ### 仍留待后续阶段处理的小项
 - `ClickIndicator` 未使用父窗体状态栏偏移修正（HyperOS 约 `~145px` 偏移，留待真机终验实测校准）；
 - 文档附件提取文本已于 Phase 1 补齐 `UNTRUSTED_TOOL_PREFIX` 包裹；
-- 历史遗留单文件超 500 行：`ChatScreen.kt`（545 行）、`SettingsScreen.kt`（514 行），后续改动时顺手拆分回 500 行以内。
+- 历史遗留单文件超 500 行：`ChatScreen.kt`（545 行，暂未触动）；`SettingsScreen.kt` 已于 Phase 2 拆分 `ModelConfigCard.kt` 后降至 450 行（`<= 500`）。
 
 ---
 

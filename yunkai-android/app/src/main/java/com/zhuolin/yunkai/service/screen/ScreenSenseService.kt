@@ -386,6 +386,26 @@ class ScreenSenseService : AccessibilityService() {
         return pkg to out
     }
 
+    internal fun collectNodesDfs(n: AccessibilityNodeInfo, depth: Int, out: MutableList<ScreenNode>) {
+        dfs(n, depth, out)
+    }
+
+    fun readDisplay(displayId: Int): Pair<String, List<ScreenNode>>? =
+        readDisplayWindow(this, displayId)
+
+    internal fun inspectDisplayPrivacy(displayId: Int): DisplayPrivacyInspection =
+        inspectDisplayPrivacy(this, displayId)
+
+    fun visibleAppPackagesOnDisplay(displayId: Int): Set<String> =
+        visibleAppPackagesForDisplay(this, displayId)
+
+    fun collectVisiblePasswordRectsOnDisplay(displayId: Int): List<Rect> =
+        collectPasswordRectsForDisplay(this, displayId)
+
+    internal fun findFocusedEditableOnDisplay(displayId: Int): FocusedEditable? =
+        if (displayId == android.view.Display.DEFAULT_DISPLAY) findFocusedEditable()
+        else findFocusedEditableForVirtualDisplay(this, displayId)
+
     // DFS 采集：节点预算 600 / 深度 24，防巨型页面拖垮工具调用。
     // 只收「有文本或可点击」的节点；文本上限 80 字防超长段落撑爆快照。
     private fun dfs(n: AccessibilityNodeInfo, depth: Int, out: MutableList<ScreenNode>) {

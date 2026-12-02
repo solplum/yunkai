@@ -157,6 +157,9 @@ object BuiltinTools {
         override suspend fun execute(argsJson: String): String = run {
             try {
             if (skillForced != null) {
+                if (!skillForced.isActive) {
+                    return BuiltinTools.err("技能「${skillForced.name}」尚未审核启用")
+                }
                 return BuiltinTools.skillPayload(skillForced.name, skillForced.content)
             }
             val name = BuiltinTools.requireField(parseArgs(argsJson) ?: JsonObject(emptyMap()), "name")
@@ -166,6 +169,9 @@ object BuiltinTools {
             val skill = skillSource.getByName(name)
             if (skill == null) {
                 return BuiltinTools.err("未找到名为「${name}」的技能")
+            }
+            if (!skill.isActive) {
+                return BuiltinTools.err("技能「${name}」尚未审核启用")
             }
             BuiltinTools.skillPayload(skill.name, skill.content)
         } catch (e: Exception) {

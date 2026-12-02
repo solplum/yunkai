@@ -227,9 +227,12 @@ class ChatViewModel(internal val app: YunkaiApp) : ViewModel() {
     // M3 轨迹序列化器已拆至 TraceCodec.kt（门0 P5 收口，同包顶层免 import）
 
     // 屏幕感知工具（豆包对齐 M1）：总开关开才进工具表；关=彻底不暴露给模型，不产生任何系统能力调用
-    internal suspend fun screenTools(gen: Long): List<com.zhuolin.yunkai.service.tools.AgentTool> =
+    internal suspend fun screenTools(
+        gen: Long,
+        recorder: com.zhuolin.yunkai.service.skill.TrajectoryRecorder? = null,
+    ): List<com.zhuolin.yunkai.service.tools.AgentTool> =
         if (app.configStore.getScreenSense()) {
-            com.zhuolin.yunkai.service.screen.createScreenTools(app) { gen != genId }
+            com.zhuolin.yunkai.service.screen.createScreenTools(app, recorder) { gen != genId }
         } else {
             emptyList()
         }

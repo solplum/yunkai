@@ -129,7 +129,7 @@ private suspend fun ChatViewModel.startGeneration(
         val m = Regex("@([\\w\\u4e00-\\u9fa5\\-]+)").find(q0)
         if (m != null) {
             val skill = app.skillRepo.getByName(m.groupValues[1])
-            if (skill != null) {
+            if (skill != null && skill.isActive) {
                 forcedSkill = skill
                 // 鸿蒙 JS String.replace(string, string) 只替换首个出现；Kotlin replace 是全量替换
                 q = q0.replaceFirst(m.value, "").trim()
@@ -178,6 +178,7 @@ private suspend fun ChatViewModel.startGeneration(
                 ))
             }
         }
+        val recorder = com.zhuolin.yunkai.service.skill.TrajectoryRecorder()
         val r = AgentLoop.run(
             cfg, app.skillRepo, history, q, forcedSkill,
             extraUserParts = parts,
@@ -204,7 +205,7 @@ private suspend fun ChatViewModel.startGeneration(
                     flushThinking(acc)
                 }
             },
-            extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools(gen) +
+            extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools(gen, recorder) +
                 com.zhuolin.yunkai.memory.createMemoryTools(app.memoryStore) {
                     app.configStore.load().memoryGear
                 },
@@ -264,6 +265,30 @@ private suspend fun ChatViewModel.startGeneration(
         // 忆枢 M2 会话摘要（协议 §4.4）：落库成功后检查窗口阈值，超限则摘要换出最旧一半轮次。
         // 失败静默跳过（摘要属增益，绝不让已成功的回答报错）；在 finally 之前，避免排队补发抢先
         maybeSummarize(cfg)
+        if (!r.hitLimit) {
+            val goalText = PrivacyGate.redact(q.ifEmpty { q0 }, cfg.memoryGear)
+            app.appScope.launch {
+                runCatching {
+                    val blacklist = app.configStore.getUserBlacklist()
+                    if (!recorder.isDistillable(blacklist)) return@runCatching
+                    val trace = recorder.snapshot()
+                    val lightModel = com.zhuolin.yunkai.service.llm.ModelRoleRouter.pick(
+                        cfg,
+                        com.zhuolin.yunkai.service.llm.ModelRole.LIGHT,
+                    )
+                    val draft = com.zhuolin.yunkai.service.skill.TrajectoryDistiller.distillWithLightModel(
+                        cfg = cfg,
+                        goal = goalText,
+                        trace = trace,
+                        modelOverride = lightModel,
+                        userBlacklist = blacklist,
+                    ) ?: return@runCatching
+                    app.skillRepo.insertDraft(draft.name, draft.description, draft.content, draft.targetPkg)
+                }.onFailure { err ->
+                    Log.w("yunkai", "trajectory distill skipped: ${err.message}")
+                }
+            }
+        }
     } catch (e: Exception) {
         val em = e.message ?: ""
         val isCancel = em == AgentLoop.CANCELLED_MSG

@@ -61,6 +61,9 @@ class ConfigStore(
             memoryGear = p[K_MEMORY_GEAR] ?: PRIVACY_GEAR_DEFAULT,
             // 忆枢任务步数（M3 设置页三选）：非法值收敛回默认 25
             maxSteps = sanitizeMaxSteps(p[K_MAX_STEPS]),
+            apiProtocol = com.zhuolin.yunkai.service.llm.ModelProtocol.sanitize(p[K_API_PROTOCOL]),
+            visionModel = p[K_VISION_MODEL] ?: "",
+            lightModel = p[K_LIGHT_MODEL] ?: "",
         )
     }
 
@@ -75,6 +78,9 @@ class ConfigStore(
             p[K_SEARCH_KEY] = if (cfg.searchApiKey.isEmpty()) "" else cipher.encrypt(cfg.searchApiKey)
             p[K_MEMORY_GEAR] = cfg.memoryGear
             p[K_MAX_STEPS] = cfg.maxSteps
+            p[K_API_PROTOCOL] = com.zhuolin.yunkai.service.llm.ModelProtocol.sanitize(cfg.apiProtocol)
+            p[K_VISION_MODEL] = cfg.visionModel
+            p[K_LIGHT_MODEL] = cfg.lightModel
         }
     }
 
@@ -154,6 +160,13 @@ class ConfigStore(
 
     suspend fun setClipboardInputFallback(on: Boolean) {
         editStore { p -> p[K_CLIPBOARD_INPUT_FALLBACK] = on }
+    }
+
+    suspend fun getExecutionTrack(): String =
+        sanitizeExecutionTrack(ctx.dataStore.data.first()[K_EXECUTION_TRACK])
+
+    suspend fun setExecutionTrack(track: String) {
+        editStore { p -> p[K_EXECUTION_TRACK] = sanitizeExecutionTrack(track) }
     }
 
     // ── 悬浮球长期开关（2026-10-02）：与「拖底删除圈」的单次隐藏（sessionHidden，内存态）
@@ -241,6 +254,12 @@ class ConfigStore(
         const val CONFIRM_STRICT = "strict"
         const val CONFIRM_MODE_DEFAULT = CONFIRM_SMART
 
+        const val EXECUTION_TRACK_A11Y = "a11y"
+        const val EXECUTION_TRACK_VIRTUAL = "virtual_display"
+
+        fun sanitizeExecutionTrack(raw: String?): String =
+            if (raw == EXECUTION_TRACK_VIRTUAL) EXECUTION_TRACK_VIRTUAL else EXECUTION_TRACK_A11Y
+
         fun sanitizeConfirmMode(raw: String?): String =
             if (raw == CONFIRM_FULL || raw == CONFIRM_SMART || raw == CONFIRM_STRICT) raw
             else CONFIRM_MODE_DEFAULT
@@ -275,5 +294,9 @@ class ConfigStore(
         private val K_PANEL_OPACITY = stringPreferencesKey("panelOpacity")
         private val K_CONFIRM_MODE = stringPreferencesKey("confirmMode")
         private val K_CLIPBOARD_INPUT_FALLBACK = booleanPreferencesKey("clipboardInputFallback")
+        private val K_API_PROTOCOL = stringPreferencesKey("apiProtocol")
+        private val K_VISION_MODEL = stringPreferencesKey("visionModel")
+        private val K_LIGHT_MODEL = stringPreferencesKey("lightModel")
+        private val K_EXECUTION_TRACK = stringPreferencesKey("executionTrack")
     }
 }

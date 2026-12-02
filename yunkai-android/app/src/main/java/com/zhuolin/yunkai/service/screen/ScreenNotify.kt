@@ -13,15 +13,18 @@ import com.zhuolin.yunkai.MainActivity
 object ScreenNotify {
     private const val CH = "screen_sense"
     private const val CH_A11Y = "a11y_watchdog"
-    private const val ID_PROGRESS = 4001
-    private const val ID_RESULT = 4002
-    private const val ID_A11Y = 4003
+    private const val CH_TAKEOVER = "screen_takeover"
+    internal const val ID_PROGRESS = 4001
+    internal const val ID_RESULT = 4002
+    internal const val ID_A11Y = 4003
+    internal const val ID_TAKEOVER = 4004
 
     fun ensureChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         nm.createNotificationChannel(NotificationChannel(CH, "屏幕感知", NotificationManager.IMPORTANCE_LOW))
         // 无障碍断开提醒：DEFAULT 级别（打横幅）——服务挂了用户必须知道，与静默进度/结果区分
         nm.createNotificationChannel(NotificationChannel(CH_A11Y, "无障碍服务提醒", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_TAKEOVER, "人工接管提醒", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     // 执行中进度回显（后台才发；每步覆盖同一条）
@@ -46,6 +49,21 @@ object ScreenNotify {
             .setAutoCancel(true)
             .build()
         notify(ctx, ID_RESULT, n)
+    }
+
+    // 虚拟屏遇到 FLAG_SECURE 等受保护画面切回主屏等待人工接管：独立 ID，避免被后续回合总结通知覆盖
+    fun notifyTakeover(ctx: Context, title: String, summary: String) {
+        ensureChannels(ctx)
+        cancelProgress(ctx)
+        val n = Notification.Builder(ctx, CH_TAKEOVER)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle(title.ifEmpty { "云开需要人工接管" })
+            .setContentText(summary)
+            .setStyle(Notification.BigTextStyle().bigText(summary))
+            .setAutoCancel(true)
+            .setContentIntent(launchPi(ctx))
+            .build()
+        notify(ctx, ID_TAKEOVER, n)
     }
 
     fun cancelProgress(ctx: Context) {

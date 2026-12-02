@@ -17,9 +17,14 @@ internal suspend fun summarizeIfNeeded(app: YunkaiApp, cfg: AppConfig, convId: L
         if (!com.zhuolin.yunkai.memory.Summarizer.shouldTrigger(window)) return
         val span = com.zhuolin.yunkai.memory.Summarizer.spanToSummarize(window) ?: return
         val llm = LlmClient(cfg)
+        val lightModel = com.zhuolin.yunkai.service.llm.ModelRoleRouter.pick(
+            cfg,
+            com.zhuolin.yunkai.service.llm.ModelRole.LIGHT,
+        )
         val resp = llm.chatMessage(
             listOf(ChatMsg(role = "user", content = com.zhuolin.yunkai.memory.Summarizer.buildPrompt(span.rows))),
             null,
+            model = lightModel,
         )
         val text = resp.content.trim()
         if (text.isEmpty()) return

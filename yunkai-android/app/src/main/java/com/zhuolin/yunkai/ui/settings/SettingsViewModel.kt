@@ -16,6 +16,9 @@ class SettingsViewModel(private val app: YunkaiApp) : ViewModel() {
     var baseUrl: MutableState<String> = mutableStateOf("")
     var apiKey: MutableState<String> = mutableStateOf("")
     var model: MutableState<String> = mutableStateOf("")
+    var apiProtocol: MutableState<String> = mutableStateOf("auto")
+    var visionModel: MutableState<String> = mutableStateOf("")
+    var lightModel: MutableState<String> = mutableStateOf("")
     var autoRoute: MutableState<Boolean> = mutableStateOf(true)
     var searchProvider: MutableState<String> = mutableStateOf("bing")
     var searchApiKey: MutableState<String> = mutableStateOf("")
@@ -34,6 +37,9 @@ class SettingsViewModel(private val app: YunkaiApp) : ViewModel() {
             baseUrl.value = cfg.baseUrl
             apiKey.value = cfg.apiKey
             model.value = cfg.model
+            apiProtocol.value = cfg.apiProtocol
+            visionModel.value = cfg.visionModel
+            lightModel.value = cfg.lightModel
             loadedLongModel = cfg.longModel.ifEmpty { "glm-4.7" }
             autoRoute.value = cfg.autoRoute
             searchProvider.value = cfg.searchProvider
@@ -48,6 +54,9 @@ class SettingsViewModel(private val app: YunkaiApp) : ViewModel() {
         c.baseUrl = baseUrl.value.trim()
         c.apiKey = apiKey.value.trim()
         c.model = model.value.trim()
+        c.apiProtocol = apiProtocol.value
+        c.visionModel = visionModel.value.trim()
+        c.lightModel = lightModel.value.trim()
         c.longModel = loadedLongModel
         c.autoRoute = autoRoute.value
         c.searchProvider = searchProvider.value

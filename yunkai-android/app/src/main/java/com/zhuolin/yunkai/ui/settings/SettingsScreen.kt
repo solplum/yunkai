@@ -74,7 +74,6 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
     val context = LocalContext.current
     val glass = LocalGlassScheme.current
     val scope = rememberCoroutineScope()
-    var modelMenuExpanded by remember { mutableStateOf(false) }
     // 主题模式：写入即生效（不随「保存」），明暗由 MainActivity 订阅 ConfigStore.themeModeFlow 决定
     var themeMode by remember { mutableStateOf(ConfigStore.THEME_SYSTEM) }
     val pickTheme: (String) -> Unit = { mode ->
@@ -245,71 +244,8 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
             )
         }
 
-        // ===== API 配置卡片 =====
-        GlassCard {
-            Text("API 配置", fontSize = 16.sp, color = TextMuted)
-            FieldLabel("API 地址")
-            OutlinedTextField(
-                value = vm.baseUrl.value,
-                onValueChange = { vm.baseUrl.value = it },
-                placeholder = { Text("https://open.bigmodel.cn/api/paas/v4") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-            )
-            FieldLabel("API 密钥")
-            OutlinedTextField(
-                value = vm.apiKey.value,
-                onValueChange = { vm.apiKey.value = it },
-                placeholder = { Text("sk-...") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            )
-            FieldLabel("模型名")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = vm.model.value,
-                    onValueChange = { vm.model.value = it },
-                    placeholder = { Text("如 glm-4.7 / deepseek-chat") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                )
-                Spacer(Modifier.width(10.dp))
-                if (vm.fetchingModels.value) {
-                    CircularProgressIndicator(modifier = Modifier.height(22.dp).width(22.dp))
-                } else {
-                    Button(onClick = {
-                        vm.fetchModels { count, err ->
-                            Toast.makeText(
-                                context,
-                                err ?: "获取到 ${count} 个模型，请在下拉中选择",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                            if (err == null && count > 0) modelMenuExpanded = true
-                        }
-                    }) { Text("获取模型列表") }
-                }
-            }
-            if (vm.modelOptions.value.isNotEmpty()) {
-                Box {
-                    Button(onClick = { modelMenuExpanded = true }) {
-                        Text(if (vm.model.value.isEmpty()) "选择模型" else vm.model.value)
-                    }
-                    DropdownMenu(expanded = modelMenuExpanded, onDismissRequest = { modelMenuExpanded = false }) {
-                        for (id in vm.modelOptions.value) {
-                            DropdownMenuItem(text = { Text(id) }, onClick = {
-                                vm.model.value = id
-                                modelMenuExpanded = false
-                            })
-                        }
-                    }
-                }
-            }
-        }
+        // ===== API 与多协议模型配置卡片（自 SettingsScreen 拆出至 ModelConfigCard.kt） =====
+        ModelConfigCard(vm)
 
         // ===== 联网搜索卡片 =====
         GlassCard {
@@ -493,7 +429,7 @@ private fun ProviderRadio(value: String, label: String, vm: SettingsViewModel) {
 }
 
 @Composable
-private fun FieldLabel(text: String) {
+internal fun FieldLabel(text: String) {
     Text(text, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
 }
 

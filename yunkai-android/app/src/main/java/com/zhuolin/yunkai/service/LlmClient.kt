@@ -72,6 +72,8 @@ class LlmClient(private val cfg: AppConfig) {
             // 放宽到 600s；OkHttp readTimeout 是读间隔超时而非总时长，长连接保活不受影响
             .readTimeout(600, TimeUnit.SECONDS)
             .connectTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
 
         private val bodyJson = Json {
@@ -123,7 +125,7 @@ class LlmClient(private val cfg: AppConfig) {
         })
     }
 
-    private fun base(): String = cfg.baseUrl.replace(Regex("/+$"), "")
+    private val adapter = com.zhuolin.yunkai.service.llm.ModelAdapters.forConfig(cfg)
 
     private val client: OkHttpClient get() = sharedClient
 
@@ -196,41 +198,26 @@ class LlmClient(private val cfg: AppConfig) {
     ): OpenAiMessage =
         withContext(Dispatchers.IO) {
             val useModel = if (!model.isNullOrEmpty()) model else cfg.model
-            val req = Request.Builder()
-                .url("${base()}/chat/completions")
-                .header("Content-Type", "application/json")
-                .header("Authorization", "Bearer ${cfg.apiKey}")
-                .post(buildRequestBody(useModel, messages, tools).toRequestBody("application/json".toMediaType()))
-                .build()
+            val req = adapter.buildChatRequest(cfg, useModel, messages, tools, stream = false)
             executeWithRetry(req, cancelled).use { resp ->
                 val text = resp.body?.string() ?: ""
-                extractMessage(text)
+                adapter.parseChatResponse(text)
             }
         }
 
-    // GET {base}/models → data[].id 数组
+    // 模型列表：按协议适配器拉取可用模型 ID
     suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/models")
-            .header("Authorization", "Bearer ${cfg.apiKey}")
-            .build()
+        val req = adapter.buildListModelsRequest(cfg)
         client.newCall(req).execute().use { resp ->
             val text = resp.body?.string() ?: ""
             if (!resp.isSuccessful) {
                 throw Exception("模型列表 HTTP ${resp.code}: ${text.take(300)}")
             }
-            val obj = json.parseToJsonElement(text) as? JsonObject ?: throw Exception("模型列表格式非法")
-            val data = obj["data"] as? JsonArray ?: emptyList()
-            data.mapNotNull { (it as? JsonObject)?.get("id")?.let { v -> (v as? JsonPrimitive)?.content } }
+            adapter.parseListModelsResponse(text)
         }
     }
 
-    // ── B1 SSE 流式对话 ──
-    // 与 chatMessage 同协议，但 stream=true：阻塞读响应体逐行解析 SSE（不引 okhttp-sse 依赖）。
-    // delta.content 增量经 onDelta(累计文本) 上抛（UI 流式气泡）；delta.tool_calls 分片按 index
-    // 组装（id/function.name 取首片，arguments 顺序拼接）。流结束返回与非流式同构的完整 message，
-    // AgentLoop 分派逻辑零改动。取消由调用方 isCancelled 轮询在 onDelta 里抛 CANCELLED_MSG。
-    // 约束：必须在 IO 线程调用（内部无切线程，与 chatMessage 同纪律）。
+    // ── B1 SSE 流式对话（经 ModelAdapter 支持 OpenAI / Anthropic / Gemini）──
     suspend fun chatStream(
         messages: List<ChatMsg>,
         tools: List<ToolDef>?,
@@ -240,106 +227,24 @@ class LlmClient(private val cfg: AppConfig) {
         cancelled: (() -> Boolean)? = null,
     ): OpenAiMessage = withContext(Dispatchers.IO) {
         val useModel = if (!model.isNullOrEmpty()) model else cfg.model
-        val req = Request.Builder()
-            .url("${base()}/chat/completions")
-            .header("Content-Type", "application/json")
-            .header("Authorization", "Bearer ${cfg.apiKey}")
-            .post(buildRequestBody(useModel, messages, tools, stream = true).toRequestBody("application/json".toMediaType()))
-            .build()
-        // 流式自愈（2026-10-07「发消息没回」治理 C+A）：
-        // C 看门狗——流式客户端读间隔收紧到 STREAM_STALL_TIMEOUT_MS，SSE 半路挂死 30s 判死
-        //   （拿到响应前的失败仍走 executeWithRetry 的既有重试）；
-        // A 零 delta 重连——读中断裂但本次连接一个字都没吐（emitted=false）时整请求静默重连
-        //   STREAM_RECOVERY_RETRIES 次；已有输出维持原语义直接上抛（重试会让 UI 重复上屏）；
-        // [DONE] 缺失按中断处理——EOF 静默当成功会把截断回答当完整落库，污染净空语义。
+        val req = adapter.buildChatRequest(cfg, useModel, messages, tools, stream = true)
         var recoveryLeft = STREAM_RECOVERY_RETRIES
         while (true) {
             var emitted = false
             try {
                 return@withContext executeWithRetry(req, cancelled, stallGuardClient()).use { resp ->
                     val source = resp.body?.source() ?: throw Exception("LLM 响应无 body")
-                    var content = StringBuilder()
-                    var think = StringBuilder()   // reasoning_content 累计（思考流）
-                    // tool_calls 分片组装：index → (id, name, arguments)，arguments 顺序拼接
-                    val tcIds = mutableMapOf<Int, String>()
-                    val tcNames = mutableMapOf<Int, String>()
-                    val tcArgs = mutableMapOf<Int, StringBuilder>()
-                    var tcOrder: MutableList<Int> = mutableListOf()
-                    var sawDone = false
-
-                    fun applyDelta(delta: JsonObject?) {
-                        if (delta == null) return
-                        val r = delta["reasoning_content"] ?: delta["reasoning"]
-                        if (r is JsonPrimitive && r.isString && r.content.isNotEmpty()) {
-                            think.append(r.content)
-                            emitted = true
-                            onThinking?.invoke(think.toString())
-                        }
-                        val c = delta["content"]
-                        if (c is JsonPrimitive && c.isString && c.content.isNotEmpty()) {
-                            content.append(c.content)
-                            emitted = true
-                            onDelta(content.toString())
-                        }
-                        val tcs = delta["tool_calls"]
-                        if (tcs is JsonArray) {
-                            for (e in tcs) {
-                                val tc = e as? JsonObject ?: continue
-                                val idx = (tc["index"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                                if (!tcArgs.containsKey(idx)) {
-                                    tcOrder.add(idx)
-                                    tcArgs[idx] = StringBuilder()
-                                    val id = (tc["id"] as? JsonPrimitive)?.content
-                                    if (!id.isNullOrEmpty()) tcIds[idx] = id
-                                    val fn = tc["function"] as? JsonObject
-                                    val name = (fn?.get("name") as? JsonPrimitive)?.content
-                                    if (!name.isNullOrEmpty()) tcNames[idx] = name
-                                } else {
-                                    val id = (tc["id"] as? JsonPrimitive)?.content
-                                    if (!id.isNullOrEmpty() && !tcIds.containsKey(idx)) tcIds[idx] = id
-                                    val fn = tc["function"] as? JsonObject
-                                    val name = (fn?.get("name") as? JsonPrimitive)?.content
-                                    if (!name.isNullOrEmpty() && !tcNames.containsKey(idx)) tcNames[idx] = name
-                                }
-                                val fa = (tc["function"] as? JsonObject)?.get("arguments")
-                                if (fa is JsonPrimitive && fa.isString) { tcArgs[idx]!!.append(fa.content); emitted = true }
-                                else if (fa != null) { tcArgs[idx]!!.append(fa.toString()); emitted = true }   // 门0 W-C7：对象/数组形态归一为 JSON 文本
-                            }
-                        }
-                    }
-
-                    while (true) {
-                        val line = source.readUtf8Line() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val payload = line.removePrefix("data:").trim()
-                        if (payload == "[DONE]") { sawDone = true; break }
-                        if (payload.isEmpty()) continue
-                        val obj = runCatching { bodyJson.parseToJsonElement(payload) }.getOrNull() as? JsonObject
-                            ?: continue
-                        val choices = obj["choices"] as? JsonArray ?: continue
-                        if (choices.isEmpty()) continue
-                        applyDelta((choices[0] as? JsonObject)?.get("delta") as? JsonObject)
-                    }
-                    if (!sawDone) throw IOException("流式响应中断（未收到结束标记，内容可能不完整）")
-
-                    val toolCalls: List<ToolCall>? = if (tcOrder.isEmpty()) null else tcOrder.mapNotNull { idx ->
-                        val id = tcIds[idx] ?: "call_$idx"
-                        val name = tcNames[idx] ?: return@mapNotNull null
-                        ToolCall(id = id, type = "function", function = com.zhuolin.yunkai.model.FunctionCall(
-                            name = name, arguments = tcArgs[idx]?.toString() ?: "{}"))
-                    }
-                    OpenAiMessage(content = content.toString(), toolCalls = toolCalls)
+                    adapter.parseStream(source, onDelta, onThinking) { emitted = true }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: IOException) {
-                // 门0 W-C2：取消旗标命中导致的断流按「用户取消」收敛（上层静默吞）
                 if (cancelled?.invoke() == true) throw Exception(AgentLoop.CANCELLED_MSG)
                 if (emitted || recoveryLeft <= 0) throw e
                 recoveryLeft--
                 delay(RETRY_BACKOFF_MS)
             }
         }
-        @Suppress("UNREACHABLE_CODE") throw IllegalStateException("unreachable")   // while(true) 只经 return/throw 离开
+        @Suppress("UNREACHABLE_CODE") throw IllegalStateException("unreachable")
     }
 }

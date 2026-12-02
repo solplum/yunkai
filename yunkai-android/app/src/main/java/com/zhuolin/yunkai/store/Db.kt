@@ -68,6 +68,9 @@ data class SkillEntity(
     val description: String?,
     val content: String?,
     val builtin: Int = 0,
+    @ColumnInfo(defaultValue = "active") val status: String = "active",
+    @ColumnInfo(defaultValue = "manual") val source: String = "manual",
+    @ColumnInfo(defaultValue = "") val target_pkg: String = "",
 )
 
 // ===== 忆枢记忆三表（协议 §1.1/1.2/1.4）=====
@@ -220,6 +223,9 @@ interface SkillDao {
     @Delete
     suspend fun delete(e: SkillEntity)
 
+    @Query("UPDATE skills SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: Long, status: String)
+
     @Query("SELECT COUNT(*) FROM skills WHERE name = :name")
     suspend fun countByName(name: String): Int
 }
@@ -342,11 +348,20 @@ private val MIGRATION_6_7 = object : Migration(6, 7) {
 }
 
 
+private val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE skills ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+        db.execSQL("ALTER TABLE skills ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
+        db.execSQL("ALTER TABLE skills ADD COLUMN target_pkg TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+
 // 门0 P10：迁移链收敛单点——新增版本时往数组追加即可，连续性由 DbMigrationChainTest 钉死
-internal val DB_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+internal val DB_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
 // 当前 schema 版本（门0 P10：单一定义点，测试与 builder 同源）
-internal const val DB_VERSION = 7
+internal const val DB_VERSION = 8
 
 @Database(
     entities = [

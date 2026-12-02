@@ -9,6 +9,8 @@ data class PageFingerprint(
     val lumaGrid: IntArray? = null,
     val summary: String = "",
     val secureBlocked: Boolean = false,
+    val displayId: Int = 0,
+    val sessionGen: Long = 0L,
 )
 
 sealed class StepVerifyResult {

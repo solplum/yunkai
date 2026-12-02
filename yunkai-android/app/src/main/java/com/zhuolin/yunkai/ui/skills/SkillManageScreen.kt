@@ -63,9 +63,10 @@ import com.zhuolin.yunkai.ui.theme.WarmOrange
 import com.zhuolin.yunkai.ui.theme.WarmOrangeDeep
 import kotlinx.coroutines.launch
 
-// 技能库页状态：技能列表 + 新建表单 + 粘贴导入表单（两种表单互斥）+ 长按删除（非内置）
+// 技能库页状态：待审核 SOP 草稿 + 已启用技能列表 + 新建表单 + 粘贴导入表单 + 长按删除（非内置）
 class SkillManageViewModel(private val app: YunkaiApp) : ViewModel() {
     val skills = mutableStateOf<List<AgentSkill>>(emptyList())
+    val pendingSkills = mutableStateOf<List<AgentSkill>>(emptyList())
     // 表单模式：none=纯列表；create=新建；import=粘贴导入
     val mode = mutableStateOf("none")
     val formName = mutableStateOf("")
@@ -74,7 +75,26 @@ class SkillManageViewModel(private val app: YunkaiApp) : ViewModel() {
     val importText = mutableStateOf("")
 
     fun refresh() {
-        viewModelScope.launch { skills.value = app.skillRepo.list() }
+        viewModelScope.launch {
+            skills.value = app.skillRepo.listActive()
+            pendingSkills.value = app.skillRepo.listPending()
+        }
+    }
+
+    fun approveDraft(id: Long, context: android.content.Context) {
+        viewModelScope.launch {
+            app.skillRepo.approve(id)
+            toast(context, "已启用 SOP 技能")
+            refresh()
+        }
+    }
+
+    fun rejectDraft(id: Long, context: android.content.Context) {
+        viewModelScope.launch {
+            app.skillRepo.reject(id)
+            toast(context, "已丢弃草稿")
+            refresh()
+        }
     }
 
     fun closeForms() {
@@ -206,14 +226,45 @@ fun SkillManageScreen(onBack: () -> Unit = {}) {
             Text("技能库", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextDark, modifier = Modifier.padding(start = 12.dp))
         }
 
+        // ===== 待审核 SOP 区（轨迹蒸馏产出，人工确认后方可启用）=====
+        if (vm.pendingSkills.value.isNotEmpty()) {
+            Text(
+                "待审核 SOP（轨迹沉淀）",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = WarmOrangeDeep,
+                modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+                for (draft in vm.pendingSkills.value) {
+                    PendingSopCard(
+                        draft = draft,
+                        accent = glass.accent,
+                        accentSoft = glass.accentSoft,
+                        onApprove = { vm.approveDraft(draft.id, context) },
+                        onReject = { vm.rejectDraft(draft.id, context) },
+                    )
+                }
+            }
+        }
+
         // ===== 列表区 =====
-        if (vm.skills.value.isEmpty()) {
+        if (vm.skills.value.isEmpty() && vm.pendingSkills.value.isEmpty()) {
             Text(
                 "还没有技能，点下方新建或粘贴导入",
                 fontSize = 15.sp, color = TextMuted,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
             )
-        } else {
+        } else if (vm.skills.value.isNotEmpty()) {
+            if (vm.pendingSkills.value.isNotEmpty()) {
+                Text(
+                    "已启用技能",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (skill in vm.skills.value) {
                     Column(
@@ -229,9 +280,14 @@ fun SkillManageScreen(onBack: () -> Unit = {}) {
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(skill.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextDark, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (skill.builtin) {
+                            val badge = when {
+                                skill.builtin -> "内置"
+                                skill.source == AgentSkill.SOURCE_TRAJECTORY -> "SOP"
+                                else -> ""
+                            }
+                            if (badge.isNotEmpty()) {
                                 Text(
-                                    "内置", fontSize = 11.sp, color = glass.accent,
+                                    badge, fontSize = 11.sp, color = glass.accent,
                                     modifier = Modifier
                                         .background(glass.accentSoft, RoundedCornerShape(9.dp))
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -293,6 +349,78 @@ fun SkillManageScreen(onBack: () -> Unit = {}) {
             ) { Text("粘贴导入", fontSize = 16.sp) }
         }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun PendingSopCard(
+    draft: AgentSkill,
+    accent: androidx.compose.ui.graphics.Color,
+    accentSoft: androidx.compose.ui.graphics.Color,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    var expanded by remember(draft.id) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardGlass, RoundedCornerShape(GlassTokens.R_CARD.dp))
+            .border(GlassTokens.BORDER_W.dp, accent, RoundedCornerShape(GlassTokens.R_CARD.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                draft.name,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextDark,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "待审核",
+                fontSize = 11.sp,
+                color = accent,
+                modifier = Modifier
+                    .background(accentSoft, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+        }
+        if (draft.targetPkg.isNotEmpty()) {
+            Text("适用应用：${draft.targetPkg}", fontSize = 12.sp, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (draft.description.isNotEmpty()) {
+            Text(draft.description, fontSize = 13.sp, color = TextDark, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (expanded) {
+            Text(
+                draft.content,
+                fontSize = 12.sp,
+                color = TextMuted,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(accentSoft.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text(if (expanded) "收起 SOP" else "展开 SOP")
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onReject) {
+                Text("丢弃", color = MaterialTheme.colorScheme.error)
+            }
+            Button(onClick = onApprove) {
+                Text("通过启用")
+            }
+        }
     }
 }
 

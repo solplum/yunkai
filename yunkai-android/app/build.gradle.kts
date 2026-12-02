@@ -30,7 +30,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-buildFeatures { compose = true }
+buildFeatures {
+    compose = true
+    aidl = true
+    buildConfig = true
+}
 // JVM 单测允许 android.util.Log 等框架调用返回默认值（引擎层 Log.w 不炸测试）
 testOptions { unitTests.isReturnDefaultValues = true }
 
@@ -66,6 +70,8 @@ dependencies {
     implementation(libs.core.ktx)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.text.recognition.chinese)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     // 库自带 Baseline Profile 的安装器：Compose/Room 热路径 AOT 预编译，冷启动首滑不再 JIT 抖动
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     testImplementation(libs.junit)
