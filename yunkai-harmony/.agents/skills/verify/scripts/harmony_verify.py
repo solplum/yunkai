@@ -33,6 +33,7 @@ REMOTE_TMP_PREFIX = "/data/local/tmp/yunkai_verify_"
 SUITE_ALIASES = {
     "logictest": "logicTest",
     "thememodetest": "themeModeTest",
+    "phaseh1test": "phaseH1Test",
     "actsabilitytest": "ActsAbilityTest",
     "abilitytest": "ActsAbilityTest",
     "all": "all",

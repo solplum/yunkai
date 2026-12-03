@@ -8,6 +8,7 @@ import { ConfigStore } from '../store/ConfigStore';
 import { applySkinAndTheme, applySkinTokens, configIsDark, THEME_SYSTEM } from '../common/ThemeMode';
 import { Migrator, LegacyRow } from '../memory/Migrator';
 import { MemoryStore } from '../memory/MemoryStore';
+import { TaskOperationRepo } from '../store/TaskOperationRepo';
 
 const DOMAIN = 0x0000;
 
@@ -23,6 +24,9 @@ export default class EntryAbility extends UIAbility {
     // 幂等：.bak 已存在即跳过；失败不影响启动（下轮再试）
     this.migrateLegacyMemory().catch((err: Error) => {
       hilog.error(DOMAIN, 'testTag', 'migrate legacy memory failed: %{public}s', err.message);
+    });
+    TaskOperationRepo.ensureRecovered(this.context).catch((err: Error) => {
+      hilog.error(DOMAIN, 'testTag', 'recoverCrashedToUnknown failed: %{public}s', err.message);
     });
   }
 

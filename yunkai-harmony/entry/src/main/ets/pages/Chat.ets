@@ -16,7 +16,7 @@ import { ConversationRepo } from '../store/ConversationRepo';
 import { MessageRepo } from '../store/MessageRepo';
 import { SkillRepo } from '../store/SkillRepo';
 import { AgentLoop, LoopEvent, LoopResult } from '../service/AgentLoop';
-import { LlmClient } from '../service/LlmClient';
+import { LlmClient, ModelRole } from '../service/LlmClient';
 import { HtmlGuard, ReplyKind } from '../service/HtmlGuard';
 import { CanvasCard } from './CanvasCard';
 import { HistoryDrawer } from './HistoryDrawer';
@@ -351,7 +351,7 @@ struct Chat {
       const m: RegExpMatchArray | null = q0.match(/@([\w\u4e00-\u9fa5\-]+)/);
       if (m !== null && m.length > 1) {
         const skill: AgentSkill | null = await SkillRepo.getByName(this.ctx(), m[1]);
-        if (skill !== null) {
+        if (skill !== null && skill.status === 'active') {
           forcedSkill = skill;
           q = q0.replace(m[0], '').trim();
           if (q === '') { q = q0; }
@@ -408,7 +408,10 @@ struct Chat {
         parts = [];
         const txts: string[] = [];
         for (const it of items) {
-          if (!it.isImage) { txts.push(await DocTextExtractor.extract(this.ctx(), it.name, it.uri)); }
+          if (!it.isImage) {
+            const rawDoc: string = await DocTextExtractor.extract(this.ctx(), it.name, it.uri);
+            txts.push(DocTextExtractor.wrapUntrusted(it.name, rawDoc));
+          }
         }
         let textAll: string = [q].concat(txts).filter((s: string): boolean => s.trim() !== '').join('\n\n');
         if (textAll.length > 30000) {
@@ -474,7 +477,7 @@ struct Chat {
       // M3 到顶处理：轨迹持久化供「继续」续跑；正常作答清掉旧轨迹
       if (r.hitLimit && r.trace !== null) {
         // 落库前瘦身：带图轮 content_parts 的 base64 换占位文本，防 task_state.trace_json 膨胀
-        await (await this.mem()).saveTaskState(this.convId, JSON.stringify(stripTraceForPersist(r.trace)), r.steps);
+        await (await this.mem()).saveTaskState(this.convId, JSON.stringify(stripTraceForPersist(r.trace, gearWire)), r.steps);
         this.canContinue = true;
       } else {
         await (await this.mem()).deleteTaskState(this.convId);
@@ -509,7 +512,7 @@ struct Chat {
   }
 
   // ===== 忆枢 M2 会话摘要编排（协议 §4.4） =====
-  // 窗口超阈值 → 最旧一半轮次交给主模型压缩 ≤300 字，追加进 conversations.summary 并前移边界。
+  // 窗口超阈值 → 最旧一半轮次交给轻量模型压缩 ≤300 字，追加进 conversations.summary 并前移边界。
   // 任何异常静默跳过（摘要属增益）；eli5 长文轮不走此处（send 成功路径固定调用一次）
   private async maybeSummarize(cfg: AppConfig): Promise<void> {
     try {
@@ -521,9 +524,11 @@ struct Chat {
       if (!Summarizer.shouldTrigger(window)) { return; }
       const span = Summarizer.spanToSummarize(window);
       if (span === null) { return; }
+      const gear: string = await ConfigStore.getMemoryGear(this.ctx());
       const llm = new LlmClient(cfg);
-      const resp = await llm.chatMessage([{ role: 'user', content: Summarizer.buildPrompt(span.rows) }], null);
-      const text: string = resp.content.trim();
+      const resp = await llm.chatMessageForRole(ModelRole.LIGHT,
+        [{ role: 'user', content: Summarizer.buildPrompt(span.rows, gear) }], null);
+      const text: string = Summarizer.sanitizeForContext(resp.content.trim(), gear);
       if (text === '') { return; }
       await store.appendSummary(this.convId, text.substring(0, Summarizer.SUMMARY_MAX_CHARS), span.endTurnNo);
     } catch (e) {
@@ -578,7 +583,8 @@ struct Chat {
       await ConversationRepo.touch(this.ctx(), this.convId);
       if (r.hitLimit && r.trace !== null) {
         // 落库前瘦身：带图轮 content_parts 的 base64 换占位文本，防 task_state.trace_json 膨胀
-        await store.saveTaskState(this.convId, JSON.stringify(stripTraceForPersist(r.trace)), r.steps);
+        const resumeGear: string = await ConfigStore.getMemoryGear(this.ctx());
+        await store.saveTaskState(this.convId, JSON.stringify(stripTraceForPersist(r.trace, resumeGear)), r.steps);
         this.canContinue = true;
       } else {
         await store.deleteTaskState(this.convId);

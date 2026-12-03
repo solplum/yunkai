@@ -154,8 +154,8 @@ export class BuiltinTools {
           return BuiltinTools.err('use_skill 缺少 name 参数');
         }
         const skill = await SkillRepo.getByName(ctx, name);
-        if (skill === null) {
-          return BuiltinTools.err(`未找到名为「${name}」的技能`);
+        if (skill === null || skill.status !== 'active') {
+          return BuiltinTools.err(`未找到名为「${name}」的可用技能`);
         }
         return BuiltinTools.skillPayload(skill.name, skill.content);
       } catch (e) {

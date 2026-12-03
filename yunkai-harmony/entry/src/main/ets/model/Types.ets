@@ -35,6 +35,7 @@ export interface ToolCall {
   id: string;
   type: string; // 'function'
   function: FunctionCall;
+  thought_signature?: string; // Gemini 2.5/3 tool-call round-trip signature (stripped for OpenAI wire)
 }
 // 工具定义（请求体 tools[] 元素）：OpenAI function calling 协议（type + function 描述）
 export interface JsonSchema {
@@ -73,24 +74,32 @@ export class Msg {
 export class AppConfig {
   baseUrl: string = '';
   apiKey: string = '';
+  apiProtocol: string = 'auto';       // auto | openai | anthropic | gemini
   model: string = '';
-  longModel: string = 'glm-4.7';      // use_skill 后长文生成模型；M1 不进设置 UI，M2 再做
+  visionModel: string = '';           // VISION 角色模型（留空回退 model）
+  lightModel: string = '';            // LIGHT 角色模型（摘要/蒸馏，留空回退 model）
+  longModel: string = 'glm-4.7';      // LONG 角色 / use_skill 长文生成模型
   autoRoute: boolean = true;          // 技能自动路由；false=仅 @名字 手动触发技能
-  searchMode: string = 'auto';        // 保留字段（auto|builtin|external）：agent 重构后 UI 三选已下线，
-                                      // 键不迁移不删除避免 schema 变动；不再被设置页读写
+  searchMode: string = 'auto';        // 保留字段（auto|builtin|external）
   searchProvider: string = 'bing';    // bing(免key爬取) | deepseek
   searchApiKey: string = '';
-  memoryGear: string = 'strict';      // 忆枢隐私挡位（协议 §5：strict|standard|free，未知回退 strict）
-  maxSteps: number = 25;              // 忆枢任务步数三档（协议 §2：10/25/50，非法收敛 25）
+  apiKeyDecryptFailed: boolean = false;
+  searchKeyDecryptFailed: boolean = false;
+  memoryGear: string = 'strict';      // 忆枢隐私挡位（strict|standard|free，未知回退 strict）
+  maxSteps: number = 25;              // 忆枢任务步数三档（10/25/50，非法收敛 25）
 }
 
-// Agent 技能配方：skills 表一行（内置 eli5 与用户自建技能共用）
+// Agent 技能配方：skills 表一行（内置 eli5 与用户自建/蒸馏技能共用）
 export class AgentSkill {
   id: number = 0;
   name: string = '';
   description: string = '';
   content: string = '';
   builtin: boolean = false;
+  status: string = 'active';          // active | pending | archived
+  source: string = 'manual';          // builtin | manual | imported | distilled
+  targetBundle: string = '';
+  replaySpecJson: string = '';
 }
 
 export enum NetMode { BUILTIN, EXTERNAL, NONE }

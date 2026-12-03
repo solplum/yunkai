@@ -41,3 +41,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Skill library](./skill-library.md) covers viewing built-in skills (`eli5`, `狗头军师`), creating a custom skill, paste-importing a `SKILL.md`, and long-press deleting non-builtin skills.
 - [Chat and canvas](./chat-and-canvas.md) covers prompt input and chips, attachment panel, bare LLM replies, `@eli5` canvas card generation, and fullscreen `Canvas` rendering.
 - [Memory (Yishu)](./memory-yishu.md) covers memory privacy gears, task step limits, `MemoryManage` core blocks (`human` / `persona`), and archival search/clear controls.
+- [Model protocol, security, and receipts](./model-protocol-and-security.md) covers HUKS encrypted key storage, OpenAI/Anthropic/Gemini protocol and `MAIN`/`VISION`/`LIGHT`/`LONG` role routing, privacy context hardening, and RDB v4 crash-locked `UNKNOWN` receipts.

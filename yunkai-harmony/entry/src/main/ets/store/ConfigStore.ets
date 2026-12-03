@@ -1,96 +1,157 @@
-// 配置存取：preferences 'appConfig'，键与 AppConfig 字段同名
+// 配置存取：preferences 'appConfig'，敏感字段经 HUKS SecretCipher 落盘为 enc:v1: 密文
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { AppConfig } from '../model/Types';
+import { decodeStoredSecret, HuksAesGcmSecretCipher, SecretCipher } from './SecretCipher';
+
+export const PREF_APP_CONFIG: string = 'appConfig';
 
 export class ConfigStore {
-  static async load(ctx: common.UIAbilityContext): Promise<AppConfig> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
-    const c = new AppConfig();
-    c.baseUrl = (await p.get('baseUrl', '')) as string;
-    c.apiKey = (await p.get('apiKey', '')) as string;
-    c.model = (await p.get('model', '')) as string;
-    c.longModel = (await p.get('longModel', 'glm-4.7')) as string;
-    c.autoRoute = (await p.get('autoRoute', true)) as boolean;
-    c.searchMode = (await p.get('searchMode', 'auto')) as string;
-    const sp = (await p.get('searchProvider', 'bing')) as string;
-    c.searchProvider = sp === 'deepseek' ? 'deepseek' : 'bing';
-    c.searchApiKey = (await p.get('searchApiKey', '')) as string;
-    // 忆枢：隐私挡位（strict|standard|free，未知回退 strict）+ 任务步数三档（10/25/50，非法收敛 25）
-    c.memoryGear = (await p.get('memoryGear', 'strict')) as string;
-    c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
-    return c;
+  private static opQueue: Promise<void> = Promise.resolve();
+
+  private static enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const next = ConfigStore.opQueue.then(fn, fn);
+    ConfigStore.opQueue = next.then((): void => {}, (): void => {});
+    return next;
   }
 
-  static async save(ctx: common.UIAbilityContext, cfg: AppConfig): Promise<void> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
-    await p.put('baseUrl', cfg.baseUrl);
-    await p.put('apiKey', cfg.apiKey);
-    await p.put('model', cfg.model);
-    await p.put('longModel', cfg.longModel);
-    await p.put('autoRoute', cfg.autoRoute);
-    await p.put('searchMode', cfg.searchMode);
-    await p.put('searchProvider', cfg.searchProvider);
-    await p.put('searchApiKey', cfg.searchApiKey);
-    await p.put('memoryGear', cfg.memoryGear);
-    await p.put('maxSteps', cfg.maxSteps);
-    await p.flush();
+  static async load(ctx: common.Context, cipher: SecretCipher = HuksAesGcmSecretCipher.instance): Promise<AppConfig> {
+    return await ConfigStore.enqueue<AppConfig>(async (): Promise<AppConfig> => {
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      const c = new AppConfig();
+      c.baseUrl = (await p.get('baseUrl', '')) as string;
+      const rawApiKey = (await p.get('apiKey', '')) as string;
+      const apiDecoded = await decodeStoredSecret(rawApiKey, cipher);
+      c.apiKey = apiDecoded.value;
+      c.apiKeyDecryptFailed = apiDecoded.decryptFailed;
+
+      c.apiProtocol = ConfigStore.sanitizeProtocol((await p.get('apiProtocol', 'auto')) as string);
+      c.model = (await p.get('model', '')) as string;
+      c.visionModel = (await p.get('visionModel', '')) as string;
+      c.lightModel = (await p.get('lightModel', '')) as string;
+      c.longModel = (await p.get('longModel', 'glm-4.7')) as string;
+      c.autoRoute = (await p.get('autoRoute', true)) as boolean;
+      c.searchMode = (await p.get('searchMode', 'auto')) as string;
+      const sp = (await p.get('searchProvider', 'bing')) as string;
+      c.searchProvider = sp === 'deepseek' ? 'deepseek' : 'bing';
+
+      const rawSearchKey = (await p.get('searchApiKey', '')) as string;
+      const searchDecoded = await decodeStoredSecret(rawSearchKey, cipher);
+      c.searchApiKey = searchDecoded.value;
+      c.searchKeyDecryptFailed = searchDecoded.decryptFailed;
+
+      c.memoryGear = (await p.get('memoryGear', 'strict')) as string;
+      c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
+
+      let dirty = false;
+      if (apiDecoded.needsMigration && c.apiKey !== '') {
+        const currentRaw = (await p.get('apiKey', '')) as string;
+        if (currentRaw === rawApiKey) {
+          await p.put('apiKey', await cipher.encrypt(c.apiKey));
+          dirty = true;
+        }
+      }
+      if (searchDecoded.needsMigration && c.searchApiKey !== '') {
+        const currentRawSearch = (await p.get('searchApiKey', '')) as string;
+        if (currentRawSearch === rawSearchKey) {
+          await p.put('searchApiKey', await cipher.encrypt(c.searchApiKey));
+          dirty = true;
+        }
+      }
+      if (dirty) {
+        await p.flush();
+      }
+      return c;
+    });
   }
 
-  // 同步读主题模式：EntryAbility 启动早期就要应用，异步读会先渲染错档一帧
-  static getThemeModeSync(ctx: common.UIAbilityContext): string {
-    const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: 'appConfig' });
+  static async save(ctx: common.Context, cfg: AppConfig, cipher: SecretCipher = HuksAesGcmSecretCipher.instance): Promise<void> {
+    return await ConfigStore.enqueue<void>(async (): Promise<void> => {
+      // Encrypt secrets BEFORE mutating any Preferences field so an encryption failure leaves prior config intact.
+      const encApiKey = cfg.apiKey !== '' ? await cipher.encrypt(cfg.apiKey) : '';
+      const encSearchKey = cfg.searchApiKey !== '' ? await cipher.encrypt(cfg.searchApiKey) : '';
+
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      await p.put('baseUrl', cfg.baseUrl);
+      if (!(cfg.apiKey === '' && cfg.apiKeyDecryptFailed)) {
+        await p.put('apiKey', encApiKey);
+      }
+      await p.put('apiProtocol', ConfigStore.sanitizeProtocol(cfg.apiProtocol));
+      await p.put('model', cfg.model);
+      await p.put('visionModel', cfg.visionModel);
+      await p.put('lightModel', cfg.lightModel);
+      await p.put('longModel', cfg.longModel);
+      await p.put('autoRoute', cfg.autoRoute);
+      await p.put('searchMode', cfg.searchMode);
+      await p.put('searchProvider', cfg.searchProvider);
+      if (!(cfg.searchApiKey === '' && cfg.searchKeyDecryptFailed)) {
+        await p.put('searchApiKey', encSearchKey);
+      }
+      await p.put('memoryGear', cfg.memoryGear);
+      await p.put('maxSteps', ConfigStore.sanitizeMaxSteps(cfg.maxSteps));
+      await p.flush();
+    });
+  }
+
+  static sanitizeProtocol(raw: string): string {
+    const norm = raw.trim().toLowerCase();
+    if (norm === 'openai' || norm === 'anthropic' || norm === 'gemini') {
+      return norm;
+    }
+    return 'auto';
+  }
+
+  static getThemeModeSync(ctx: common.Context): string {
+    const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: PREF_APP_CONFIG });
     return p.getSync('themeMode', 'system') as string;
   }
 
-  static async setThemeMode(ctx: common.UIAbilityContext, mode: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async setThemeMode(ctx: common.Context, mode: string): Promise<void> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     await p.put('themeMode', mode);
     await p.flush();
   }
 
-  // 皮肤（clear|aurora）：与 themeMode 同一套「同步读/选中即写」纪律
-  static getSkinIdSync(ctx: common.UIAbilityContext): string {
-    const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: 'appConfig' });
+  static getSkinIdSync(ctx: common.Context): string {
+    const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: PREF_APP_CONFIG });
     return p.getSync('skinId', 'clear') as string;
   }
 
-  static async setSkinId(ctx: common.UIAbilityContext, skinId: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async setSkinId(ctx: common.Context, skinId: string): Promise<void> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     await p.put('skinId', skinId);
     await p.flush();
   }
 
-  static async getWallpaper(ctx: common.UIAbilityContext): Promise<string> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async getWallpaper(ctx: common.Context): Promise<string> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     return (await p.get('wallpaper', '')) as string;
   }
 
-  static async setWallpaper(ctx: common.UIAbilityContext, path: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async setWallpaper(ctx: common.Context, path: string): Promise<void> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     await p.put('wallpaper', path);
     await p.flush();
   }
 
-  // 忆枢 M1c/M3：隐私挡位与任务步数——选中即写独立于「保存」（写入下一轮对话即生效）
-  static async getMemoryGear(ctx: common.UIAbilityContext): Promise<string> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async getMemoryGear(ctx: common.Context): Promise<string> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     return (await p.get('memoryGear', 'strict')) as string;
   }
 
-  static async setMemoryGear(ctx: common.UIAbilityContext, gear: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async setMemoryGear(ctx: common.Context, gear: string): Promise<void> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     await p.put('memoryGear', gear);
     await p.flush();
   }
 
-  static async getMaxSteps(ctx: common.UIAbilityContext): Promise<number> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async getMaxSteps(ctx: common.Context): Promise<number> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     return ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
   }
 
-  static async setMaxSteps(ctx: common.UIAbilityContext, steps: number): Promise<void> {
-    const p = await preferences.getPreferences(ctx, 'appConfig');
+  static async setMaxSteps(ctx: common.Context, steps: number): Promise<void> {
+    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
     await p.put('maxSteps', ConfigStore.sanitizeMaxSteps(steps));
     await p.flush();
   }
@@ -99,4 +160,3 @@ export class ConfigStore {
     return (v === 10 || v === 25 || v === 50) ? v : 25;
   }
 }
-

@@ -528,8 +528,8 @@ export default function logicTest() {
           return m;
         });
       expect(r.answer === '讲解').assertTrue();
-      expect(sysPrompt.includes('[用户已指定技能]')).assertTrue();
-      expect(sysPrompt.includes('eli5')).assertTrue();
+      expect(sysPrompt.includes('[用户以 @ 显式指定技能：eli5')).assertTrue();
+      expect(sysPrompt.includes('说明书正文')).assertTrue();
     });
 
     // ===== 一期图片链路（原 Attach.test 并入本 suite：aa test -s class logicTest 只跑同名 describe）=====

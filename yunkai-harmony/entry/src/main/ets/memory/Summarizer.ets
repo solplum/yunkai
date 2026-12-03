@@ -1,21 +1,11 @@
-// 会话摘要（忆枢协议 §4.4）：纯函数部分集中于此（可单测），LLM 调用由调用方完成。
-// ArkTS 侧同构移植，与 Kotlin Summarizer.kt 逐行对齐；Msg 复用既有 model/Types（字段同构）。
-// 换出边界语义（协议 §4.1/4.4，M2 钉死）：
-// - messages 表 user 行 turn_no 恒 0，无法按 turn_no 过滤窗口 → 按「行序」定义：
-//   截断点 = turn_no ≤ untilTurn 的最后一条 assistant 行，其前导 user 行与该行一起属已摘要跨度；
-// - 窗口 = 截断点之后的全部行（untilTurn=0 或找不到截断点 → 全量窗口）；
-// - 触发（§2 常量）：窗口内 assistant 轮数 > 12 或窗口字符总量 > 16000；
-// - 摘要跨度 = 窗口内最旧的一半轮次（向上取整），到该半块最后一条 assistant 行（含其前导 user 行）；
-// - 追加：多次摘要以 \n 连接；单次摘要文本 ≤300 字。
-import { ChatMsg, ContentPart, Msg } from '../model/Types';
+import { ChatMsg, ContentPart, Msg, ToolCall } from '../model/Types';
+import { PrivacyGate } from './PrivacyGate';
 
-// 摘要跨度（对应 Kotlin Summarizer.Span）
 export interface Span {
   rows: Msg[];
   endTurnNo: number;
 }
 
-// 摘要状态（conversations.summary + summarized_until_turn，协议 §1.3）
 export class SummaryState {
   summary: string = '';
   untilTurn: number = 0;
@@ -30,7 +20,68 @@ export class Summarizer {
     '请把以下对话压缩成不超过300字的中文摘要，保留关键事实、用户偏好、结论与未尽事项，' +
     '用平铺陈述句，不要逐句罗列，不要添加对话中没有的内容。';
 
-  // 窗口计算：见类头注释。untilTurn≤0 → 全量窗口
+  static sanitizeForContext(text: string, gear: string = 'strict'): string {
+    if (text === '') {
+      return '';
+    }
+    let out = text
+      .replace(/"?(?:candidateRef|candidate_ref)"?\s*:\s*"[^"]*"/gi, '"candidateRef":"[redacted-ref]"')
+      .replace(/\b(?:candidateRef|candidate_ref)\s*=\s*[^\s,;}"']+/gi, 'candidateRef=[redacted-ref]')
+      .replace(/data:image\/[^;\s,]+;base64,[A-Za-z0-9+/=]+/gi, '[redacted-image-b64]')
+      .replace(/Bearer\s+[A-Za-z0-9._\-]{8,}/gi, 'Bearer [redacted-token]')
+      .replace(/\bsk-[A-Za-z0-9_\-]{8,}\b/g, '[redacted-api-key]');
+    out = PrivacyGate.redact(out, gear);
+    return out;
+  }
+
+  // Parse JSON tool arguments and redact string values per-key so JSON delimiters (" and }) are never corrupted.
+  static sanitizeJsonArguments(rawArgs: string, gear: string = 'strict'): string {
+    if (rawArgs.trim() === '') {
+      return rawArgs;
+    }
+    try {
+      const parsed = JSON.parse(rawArgs) as Object;
+      if (parsed !== null && typeof parsed === 'object') {
+        const sanitized = Summarizer.sanitizeJsonValue(parsed, gear);
+        return JSON.stringify(sanitized);
+      }
+    } catch (_e) {
+      return JSON.stringify({ 'redacted_raw': Summarizer.sanitizeForContext(rawArgs, gear) });
+    }
+    return rawArgs;
+  }
+
+  private static sanitizeJsonValue(val: Object, gear: string): Object {
+    if (typeof val === 'string') {
+      return Summarizer.sanitizeForContext(val, gear);
+    }
+    if (Array.isArray(val)) {
+      const arr: Object[] = [];
+      for (const item of val as Object[]) {
+        arr.push(item === null ? item : Summarizer.sanitizeJsonValue(item, gear));
+      }
+      return arr;
+    }
+    if (val !== null && typeof val === 'object') {
+      const src = val as Record<string, Object>;
+      const dst: Record<string, Object> = {};
+      const keys = Object.keys(src);
+      for (const k of keys) {
+        const lowerKey = k.toLowerCase();
+        const v = src[k];
+        if (lowerKey === 'candidateref' || lowerKey === 'candidate_ref') {
+          dst[k] = '[redacted-ref]';
+        } else if (v !== null && v !== undefined) {
+          dst[k] = Summarizer.sanitizeJsonValue(v, gear);
+        } else {
+          dst[k] = v;
+        }
+      }
+      return dst;
+    }
+    return val;
+  }
+
   static windowRows(rows: Msg[], untilTurn: number): Msg[] {
     if (untilTurn <= 0) { return rows; }
     let cut = -1;
@@ -41,7 +92,6 @@ export class Summarizer {
     return cut < 0 ? rows : rows.slice(cut + 1);
   }
 
-  // 触发判定（§4.4）：轮数超阈值或字符超阈值。轮数按 assistant 行计（一行=一轮）。
   static shouldTrigger(window: Msg[]): boolean {
     let turns = 0;
     for (const m of window) {
@@ -55,7 +105,6 @@ export class Summarizer {
     return chars > Summarizer.SUMMARY_CHAR_THRESHOLD;
   }
 
-  // 待摘要跨度：窗口最旧一半轮次（向上取整）；不足 2 轮无摘要价值返回 null（防御，阈值前不会被调到）
   static spanToSummarize(window: Msg[]): Span | null {
     const turnIdx: number[] = [];
     for (let i = 0; i < window.length; i++) {
@@ -68,54 +117,91 @@ export class Summarizer {
     return span;
   }
 
-  // 摘要请求正文：assistant 行优先用 plain（防大 HTML 撑爆摘要请求）
-  static buildPrompt(span: Msg[]): string {
+  static buildPrompt(span: Msg[], gear: string = 'strict'): string {
     const lines: string[] = [];
     for (const m of span) {
       if (m.role === 'user') {
-        lines.push(`用户：${m.content}`);
+        lines.push(`用户：${Summarizer.sanitizeForContext(m.content, gear)}`);
       } else {
-        lines.push(`助手：${m.plain !== '' ? m.plain : m.content}`);
+        const body = m.plain !== '' ? m.plain : m.content;
+        lines.push(`助手：${Summarizer.sanitizeForContext(body, gear)}`);
       }
     }
     return `${Summarizer.SUMMARY_PROMPT}\n\n${lines.join('\n')}`;
   }
 
-  // 多次摘要拼接：旧摘要空 → 直接用新增；否则 \n 连接（§4.4）
-  // 注：Kotlin isBlank 为 Java Character.isWhitespace 口径（NBSP 等 no-break 空白不算空白），
-  // JS trim 覆盖 White_Space 全集；NBSP-only 字符串双端分叉，协议用例未涉及（见汇报）。
   static joinSummary(oldSummary: string, addition: string): string {
     if (oldSummary.trim() === '') { return addition; }
     return `${oldSummary}\n${addition}`;
   }
 }
 
-// M3 到顶轨迹落库瘦身（对齐 Android ChatViewModel.stripTraceForPersist）：
-// 带图轮的 user 消息 content_parts 含 base64 大图，全量持久化会把 task_state.trace_json
-// 撑到 MB 级。深拷贝 trace，把每条含 content_parts 的消息替换为单条占位文本
-// （图/附件只服务当轮请求，续跑上下文不再需要原图）；无 content_parts 的消息原样保留，
-// 全 trace 均无 content_parts 时原数组同实例返回（快路径）。
-// 顶层导出纯函数（非类方法、不改传入）：单测以纯函数口径钉死此行为（同 Android 先例）。
-export function stripTraceForPersist(trace: ChatMsg[]): ChatMsg[] {
-  let hasParts = false;
+export function stripTraceForPersist(trace: ChatMsg[], gear: string = 'strict'): ChatMsg[] {
+  let needsRewrite = false;
   for (const m of trace) {
-    if (m.content_parts !== undefined && m.content_parts.length > 0) { hasParts = true; break; }
+    if (m.content_parts !== undefined && m.content_parts.length > 0) {
+      needsRewrite = true;
+      break;
+    }
+    if (Summarizer.sanitizeForContext(m.content, gear) !== m.content) {
+      needsRewrite = true;
+      break;
+    }
+    if (m.tool_calls !== undefined) {
+      for (const tc of m.tool_calls) {
+        if (Summarizer.sanitizeJsonArguments(tc.function.arguments, gear) !== tc.function.arguments) {
+          needsRewrite = true;
+          break;
+        }
+      }
+    }
+    if (needsRewrite) {
+      break;
+    }
   }
-  if (!hasParts) { return trace; }
+  if (!needsRewrite) { return trace; }
+
   const out: ChatMsg[] = [];
   for (const m of trace) {
-    if (m.content_parts === undefined || m.content_parts.length === 0) {
+    const hasParts = m.content_parts !== undefined && m.content_parts.length > 0;
+    const cleanContent = Summarizer.sanitizeForContext(m.content, gear);
+    let cleanCalls: ToolCall[] | undefined = m.tool_calls;
+    let callsChanged = false;
+    if (m.tool_calls !== undefined) {
+      const nextCalls: ToolCall[] = [];
+      for (const tc of m.tool_calls) {
+        const cleanArgs = Summarizer.sanitizeJsonArguments(tc.function.arguments, gear);
+        if (cleanArgs !== tc.function.arguments) {
+          callsChanged = true;
+        }
+        const nextCall: ToolCall = {
+          id: tc.id,
+          type: tc.type,
+          function: { name: tc.function.name, arguments: cleanArgs }
+        };
+        if (tc.thought_signature !== undefined) {
+          nextCall.thought_signature = tc.thought_signature;
+        }
+        nextCalls.push(nextCall);
+      }
+      if (callsChanged) {
+        cleanCalls = nextCalls;
+      }
+    }
+    if (!hasParts && cleanContent === m.content && !callsChanged) {
       out.push(m);
       continue;
     }
-    const ph: ContentPart = { type: 'text', text: '[图片/附件内容已于首轮消费，续跑上下文省略]' };
     const copy: ChatMsg = {
       role: m.role,
-      content: m.content,
-      tool_calls: m.tool_calls,
-      tool_call_id: m.tool_call_id,
-      content_parts: [ph],
+      content: cleanContent,
+      tool_calls: cleanCalls,
+      tool_call_id: m.tool_call_id
     };
+    if (hasParts) {
+      const ph: ContentPart = { type: 'text', text: '[图片/附件内容已于首轮消费，续跑上下文省略]' };
+      copy.content_parts = [ph];
+    }
     out.push(copy);
   }
   return out;

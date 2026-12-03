@@ -13,13 +13,9 @@ import { SkinScheme, CLEAR_LIGHT } from '../theme/Schemes';
 import { WallpaperLayer } from '../common/WallpaperLayer';
 import { applySkinAndTheme, THEME_DARK, THEME_LIGHT, THEME_SYSTEM } from '../common/ThemeMode';
 import { SKIN_AURORA, SKIN_CLEAR } from '../theme/Schemes';
+import { ModelConfigCard, ModelSelectOption } from './components/ModelConfigCard';
 
-// TODO(task7): 新名字确定后全局替换
 const APP_NAME: string = '云开';
-
-interface ModelSelectOption {
-  value: string;
-}
 
 // 玻璃卡片统一外壳（@Extend 无 this，皮肤 token 经参数传入）
 @Extend(Column)
@@ -41,7 +37,11 @@ struct Settings {
   @StorageProp('scheme') scheme: SkinScheme = CLEAR_LIGHT;
   @State baseUrl: string = '';
   @State apiKey: string = '';
+  @State apiProtocol: string = 'auto';
   @State model: string = '';
+  @State visionModel: string = '';
+  @State lightModel: string = '';
+  @State longModel: string = 'glm-4.7';
   @State autoRoute: boolean = true;
   @State searchProvider: string = 'bing';
   @State searchApiKey: string = '';
@@ -57,6 +57,9 @@ struct Settings {
   @State versionName: string = '';
   // 自动保存防抖定时器（-1=无挂起）；输入停顿 500ms 后落盘，离页时兜底冲刷
   private saveTimer: number = -1;
+  private configLoaded: boolean = false;
+  private apiKeyDecryptFailed: boolean = false;
+  private searchKeyDecryptFailed: boolean = false;
 
   private ctx(): common.UIAbilityContext {
     return getContext(this) as common.UIAbilityContext;
@@ -118,17 +121,31 @@ struct Settings {
     const cfg: AppConfig = await ConfigStore.load(this.ctx());
     this.baseUrl = cfg.baseUrl;
     this.apiKey = cfg.apiKey;
+    this.apiProtocol = cfg.apiProtocol;
     this.model = cfg.model;
+    this.visionModel = cfg.visionModel;
+    this.lightModel = cfg.lightModel;
+    this.longModel = cfg.longModel;
     this.autoRoute = cfg.autoRoute;
     this.searchProvider = cfg.searchProvider;
     this.searchApiKey = cfg.searchApiKey;
+    this.apiKeyDecryptFailed = cfg.apiKeyDecryptFailed;
+    this.searchKeyDecryptFailed = cfg.searchKeyDecryptFailed;
+    this.configLoaded = true;
+    if (this.apiKeyDecryptFailed || this.searchKeyDecryptFailed) {
+      this.toast('密钥解密失败，已保留原密文；如需更换请重新输入密钥');
+    }
   }
 
   private collect(): AppConfig {
     const c = new AppConfig();
     c.baseUrl = this.baseUrl.trim();
     c.apiKey = this.apiKey.trim();
+    c.apiProtocol = this.apiProtocol;
     c.model = this.model.trim();
+    c.visionModel = this.visionModel.trim();
+    c.lightModel = this.lightModel.trim();
+    c.longModel = this.longModel.trim();
     c.autoRoute = this.autoRoute;
     c.searchProvider = this.searchProvider;
     c.searchApiKey = this.searchApiKey.trim();
@@ -154,13 +171,22 @@ struct Settings {
   // 落盘本体：以已存配置为底、当前 @State 覆盖本页可编辑六项再全量写回——
   // 勿用裸 new AppConfig()（会把 longModel/memoryGear/maxSteps/searchMode 冲回默认值）
   private async autoSaveNow(): Promise<void> {
+    if (!this.configLoaded) {
+      return;
+    }
     const cfg: AppConfig = await ConfigStore.load(this.ctx());
     cfg.baseUrl = this.baseUrl.trim();
     cfg.apiKey = this.apiKey.trim();
+    cfg.apiKeyDecryptFailed = this.apiKeyDecryptFailed && cfg.apiKey === '';
+    cfg.apiProtocol = this.apiProtocol;
     cfg.model = this.model.trim();
+    cfg.visionModel = this.visionModel.trim();
+    cfg.lightModel = this.lightModel.trim();
+    cfg.longModel = this.longModel.trim();
     cfg.autoRoute = this.autoRoute;
     cfg.searchProvider = this.searchProvider;
     cfg.searchApiKey = this.searchApiKey.trim();
+    cfg.searchKeyDecryptFailed = this.searchKeyDecryptFailed && cfg.searchApiKey === '';
     await ConfigStore.save(this.ctx(), cfg);
   }
 
@@ -428,62 +454,22 @@ struct Settings {
         }
         .glassCard(this.scheme)
 
-        // ===== API 配置卡片 =====
-        Column({ space: 12 }) {
-          Text('API 配置').fontSize(16).fontColor(this.scheme.textMid).width('100%')
-          Text('API 地址').fontSize(14).fontColor(this.scheme.textHi).width('100%')
-          TextInput({ text: this.baseUrl, placeholder: 'https://open.bigmodel.cn/api/paas/v4' })
-            .type(InputType.Normal)
-            .width('100%')
-            .backgroundColor(this.scheme.glassBgStrong)
-            .fontColor(this.scheme.textHi)
-            .placeholderColor(this.scheme.textLow)
-            .borderRadius(12)
-            .onChange((v: string) => { this.baseUrl = v; this.autoSave(); })
-          Text('API 密钥').fontSize(14).fontColor(this.scheme.textHi).width('100%')
-          TextInput({ text: this.apiKey, placeholder: 'sk-...' })
-            .type(InputType.Password)
-            .width('100%')
-            .backgroundColor(this.scheme.glassBgStrong)
-            .fontColor(this.scheme.textHi)
-            .placeholderColor(this.scheme.textLow)
-            .borderRadius(12)
-            .onChange((v: string) => { this.apiKey = v; this.autoSave(); })
-          Text('模型名').fontSize(14).fontColor(this.scheme.textHi).width('100%')
-          Row({ space: 10 }) {
-            TextInput({ text: this.model, placeholder: '如 glm-4.7 / deepseek-chat' })
-              .type(InputType.Normal)
-              .layoutWeight(1)
-              .backgroundColor(this.scheme.glassBgStrong)
-              .fontColor(this.scheme.textHi)
-              .placeholderColor(this.scheme.textLow)
-              .borderRadius(12)
-              .onChange((v: string) => { this.model = v; this.autoSave(); })
-            Button(this.fetchingModels ? '获取中…' : '获取模型列表')
-              .fontColor(this.scheme.textHi)
-              .backgroundColor(this.scheme.glassBgStrong)
-              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-              .enabled(!this.fetchingModels)
-              .onClick(() => {
-                this.fetchModels();
-              })
-          }
-          .width('100%')
-
-          if (this.modelOptions.length > 0) {
-            Select(this.modelOptions as SelectOption[])
-              .selected(this.modelSelected === '' ? -1 : 0)
-              .value(this.modelSelected === '' ? '选择模型' : this.modelSelected)
-              .width('100%')
-              .onSelect((index: number) => {
-                const picked: string = this.modelOptions[index].value;
-                this.modelSelected = picked;
-                this.model = picked;
-                this.autoSave(); // 下拉选模型同样走防抖落盘（不经键盘 onChange）
-              })
-          }
-        }
-        .glassCard(this.scheme)
+        // ===== API 与多协议模型配置卡片 =====
+        ModelConfigCard({
+          scheme: this.scheme,
+          apiProtocol: $apiProtocol,
+          baseUrl: $baseUrl,
+          apiKey: $apiKey,
+          model: $model,
+          visionModel: $visionModel,
+          lightModel: $lightModel,
+          longModel: $longModel,
+          modelOptions: $modelOptions,
+          modelSelected: $modelSelected,
+          fetchingModels: $fetchingModels,
+          onAutoSave: () => { this.autoSave(); },
+          onFetchModels: () => { this.fetchModels(); }
+        })
 
         // ===== 联网搜索卡片（搜索源/密钥；联网方式三选已下线，agent 自主决定何时搜索） =====
         Column({ space: 12 }) {
