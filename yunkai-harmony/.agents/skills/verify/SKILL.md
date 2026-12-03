@@ -72,7 +72,7 @@ Run the on-device Hypium test suites (`wake` is automatic to prevent error `1010
 python .agents/skills/verify/scripts/harmony_verify.py test --suite LogicTest --evidence-dir out/verify/<run_id> [--target <serial>]
 ```
 
-- `--suite` normalizes `LogicTest` -> `logicTest` (as declared in `entry/src/ohosTest/ets/test/Logic.test.ets`), `themeModeTest`, `ActsAbilityTest`, or `all`.
+- `--suite` normalizes `LogicTest` -> `logicTest` (plus `phaseH1Test`, `phaseH2Test`, `phaseH3Test`, `phaseH4Test`, `themeModeTest`, `ActsAbilityTest`, or `all`).
 - Fails if `Tests run: 0`, `Failure > 0`, `Error > 0`, or the summary line is missing.
 - Running `aa test` interrupts the foreground `EntryAbility`; re-run `launch` before driving UI features.
 
@@ -119,5 +119,5 @@ python .agents/skills/verify/scripts/harmony_verify.py cleanup --evidence-dir ou
 ## Helpers & Feature Map
 
 - Driver script: `.agents/skills/verify/scripts/harmony_verify.py`
-- Feature map index: `.agents/skills/verify/features/README.md` (covers `guide-and-drawer`, `appearance-theme-skin`, `skill-library`, `chat-and-canvas`, `memory-yishu`)
+- Feature map index: `.agents/skills/verify/features/README.md` (covers `guide-and-drawer`, `appearance-theme-skin`, `skill-library`, `chat-and-canvas`, `memory-yishu`, `model-protocol-and-security`, `privacy-perception-and-ime`, `enhanced-exec-and-trajectory-skills`, `background-display-and-ecosystem`)
 - To keep the feature map and driver aligned as `yunkai-harmony` evolves, run `/maintain-verification-skill`.

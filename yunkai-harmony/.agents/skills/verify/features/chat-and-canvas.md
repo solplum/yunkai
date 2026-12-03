@@ -6,8 +6,8 @@
 
 - `chat-attach-panel` toggles the inline `相册` / `文件` options via `＋` and dismisses them on outside tap or `Back`.
 - `chat-bare-send` submits a prompt via the `问我任何问题…` `TextInput` and `↑` button, rendering the user bubble, `思考中…` process card, and final markdown reply.
-- `chat-error-recovery` restores input and shows `已停止（过程保留）` when credentials are missing or an endpoint returns an error, without crashing or persisting empty rows.
-- `chat-eli5-canvas` routes `@eli5 <topic>` to `longModel`, transitions from `画布生成中…` to a `CanvasCard` (`画布 · 点此全屏查看`), and opens fullscreen `Canvas` (`画布`, `‹ 返回`) without `内容无法渲染`.
+- `chat-error-recovery` restores `this.input` when credentials are missing (toasting `请先在设置页配置 API 地址/密钥/模型`) and sets `已停止（过程保留）` when an endpoint fails or `resumeTask()` lacks credentials, without persisting empty rows.
+- `chat-eli5-canvas` activates `longFormActive` for `@eli5 <topic>` (routing to `longModel` on Zhipu `bigmodel`/`zhipu` endpoints and `cfg.model` elsewhere), transitions from `画布生成中…` to `CanvasCard` (`画布 · 点此全屏查看`), and opens fullscreen `Canvas` (`画布`, `‹ 返回`) without `内容无法渲染`.
 
 ## How to get to it (user POV)
 
@@ -30,5 +30,5 @@ Preconditions:
 ## Gotchas
 
 - If the target device has no API key or an expired API key, `Chat` restores the prompt into the input box and shows a toast (`请先在设置页配置 API 地址/密钥/模型` or `出错了：...`). Report the missing/expired credential precondition and mark live LLM sub-features as failed/blocked—never bypass with fake success.
-- `@eli5` uses `longModel` (`glm-4.7`) and can take 140s+ over the network; do not use short timeouts on the `@eli5` wait step.
+- On Zhipu (`bigmodel`/`zhipu`) endpoints, `@eli5` uses `longModel` (`glm-4.7`) and can take 140s+ over the network (other endpoints use `cfg.model`); do not use short timeouts on the `@eli5` wait step.
 - `GuidePage` disappears as soon as `msgs.length > 0`; start a fresh draft via `launch` or `＋ 新对话` before checking guide-page chips again.

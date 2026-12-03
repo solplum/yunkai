@@ -4,8 +4,9 @@ import { ImeBridge } from '../../ime/ImeBridge';
 import { ImeTextInjector } from '../../ime/ImeTextInjector';
 import { LlmClient } from '../LlmClient';
 import { CompanionHdcRelayTransport } from '../hdc/CompanionHdcRelayTransport';
-import { sanitizeRelayError } from '../hdc/HdcTransport';
-import { ScreenDriver, ScreenDriverNode } from '../protocol/Protocols';
+import { HdcTransport, sanitizeRelayError } from '../hdc/HdcTransport';
+import { DisplayContainerRouter } from '../display/DisplayContainerRouter';
+import { DisplayCapability, ScreenDriver, ScreenDriverNode } from '../protocol/Protocols';
 import { AvScreenCaptureService } from '../screen/AvScreenCaptureService';
 import { PerceptionFunnel } from '../screen/PerceptionFunnel';
 import { PrivacyScreenGate } from '../screen/PrivacyScreenGate';
@@ -34,6 +35,19 @@ interface ReplaySkillArgs {
   targetBundle?: string;
   skillName?: string;
   slotInputs?: Record<string, string>;
+}
+
+interface SelectDisplayArgs {
+  targetBundle?: string;
+  foregroundBundle?: string;
+}
+
+interface SelectDisplayPayload {
+  kind: string;
+  displayId: number;
+  downgradedFromVirtual: boolean;
+  reason: string;
+  capability: DisplayCapability;
 }
 
 function parseUserBlacklist(raw: string): Set<string> {
@@ -75,9 +89,11 @@ export class ScreenTools {
     cfg: AppConfig,
     overrideDriver?: ScreenDriver,
     overrideGate?: PrivacyScreenGate,
-    isCancelled?: () => boolean
+    isCancelled?: () => boolean,
+    overridePrimaryTransport?: HdcTransport | null,
+    overrideCompanionTransport?: HdcTransport | null
   ): AgentTool[] {
-    if (overrideDriver === undefined) {
+    if (overrideDriver === undefined && overridePrimaryTransport === undefined) {
       if (cfg.relayUrl.trim() === '' || cfg.relayTokenDecryptFailed) {
         return [];
       }
@@ -86,9 +102,18 @@ export class ScreenTools {
       }
     }
 
+    const primaryTransport: HdcTransport | null = overridePrimaryTransport !== undefined
+      ? overridePrimaryTransport
+      : (overrideDriver === undefined ? new CompanionHdcRelayTransport(cfg.relayUrl, cfg.relayToken) : null);
+    if (overrideDriver === undefined && primaryTransport === null) {
+      return [];
+    }
+    const companionTransport: HdcTransport | null = overrideCompanionTransport !== undefined
+      ? overrideCompanionTransport
+      : null;
     const driver: ScreenDriver = overrideDriver !== undefined
       ? overrideDriver
-      : new UiTestScreenDriver(new CompanionHdcRelayTransport(cfg.relayUrl, cfg.relayToken));
+      : new UiTestScreenDriver(primaryTransport as HdcTransport);
     const captureSvc = new AvScreenCaptureService();
     const gate: PrivacyScreenGate = overrideGate !== undefined ? overrideGate : captureSvc.gate;
     const userBlacklist = parseUserBlacklist(cfg.screenBlacklistRaw);
@@ -262,6 +287,50 @@ export class ScreenTools {
       }
     };
 
-    return [inspectTool, execTool, replayTool];
+    const selectDisplayTool = new AgentTool();
+    selectDisplayTool.name = 'screen_select_display';
+    selectDisplayTool.description = '探测目标应用所需的后台隔离容器能力（优先虚拟屏，不支持时诚实降级到伴随设备或返回 UNAVAILABLE）。';
+    selectDisplayTool.parametersJson =
+      '{"type":"object","properties":{"targetBundle":{"type":"string"},"foregroundBundle":{"type":"string"}},"required":["targetBundle"]}';
+    selectDisplayTool.execute = async (argsJson: string): Promise<string> => {
+      try {
+        const args = JSON.parse(argsJson) as SelectDisplayArgs;
+        const targetBundle = typeof args.targetBundle === 'string' ? args.targetBundle.trim() : '';
+        if (targetBundle === '') {
+          return '{"error":"target_bundle_required"}';
+        }
+        const foregroundBundle = typeof args.foregroundBundle === 'string' ? args.foregroundBundle.trim() : '';
+        const selected = await DisplayContainerRouter.selectAndPrepare(
+          primaryTransport,
+          companionTransport,
+          gate,
+          targetBundle,
+          foregroundBundle
+        );
+        const preparedDisplayId = selected.container.displayId;
+        try {
+          const safeCap: DisplayCapability = {
+            wmMultiScreenEnable: selected.capability.wmMultiScreenEnable,
+            canCreateVirtualScreen: selected.capability.canCreateVirtualScreen,
+            companionAvailable: selected.capability.companionAvailable,
+            detail: sanitizeRelayError(selected.capability.detail, cfg.relayToken)
+          };
+          const outPayload: SelectDisplayPayload = {
+            kind: selected.container.kind,
+            displayId: preparedDisplayId,
+            downgradedFromVirtual: selected.downgradedFromVirtual,
+            reason: sanitizeRelayError(selected.reason, cfg.relayToken),
+            capability: safeCap
+          };
+          return JSON.stringify(outPayload);
+        } finally {
+          await selected.container.release();
+        }
+      } catch (e) {
+        return JSON.stringify({ error: sanitizeRelayError((e as Error).message, cfg.relayToken) });
+      }
+    };
+
+    return [inspectTool, execTool, replayTool, selectDisplayTool];
   }
 }

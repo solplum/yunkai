@@ -4,7 +4,7 @@
 
 ## Sub-features
 
-- `huks-key-storage` encrypts `apiKey` and `searchApiKey` as `enc:v1:<nonce>:<ciphertext+tag>` in Preferences and migrates legacy plaintext on first `ConfigStore.load()`, while preserving undecryptable ciphertexts across unrelated setting edits.
+- `huks-key-storage` encrypts `apiKey`, `searchApiKey`, and `relayToken` as `enc:v1:<nonce>:<ciphertext+tag>` in Preferences and migrates legacy plaintext on first `ConfigStore.load()`, while preserving undecryptable ciphertexts across unrelated setting edits.
 - `multi-protocol-routing` switches between OpenAI (`/chat/completions`), Anthropic (`/v1/messages`), and Gemini (`:generateContent` / `:streamGenerateContent`) with `MAIN` / `VISION` / `LIGHT` / `LONG` routing and HTTP 200 error-body checks.
 - `privacy-context-hardening` scrubs `candidateRef`, base64 image payloads, and key tokens from `AgentLoop` telemetry and `Summarizer` prompts/traces without breaking tool JSON arguments, and prefixes non-image document attachments with `UNTRUSTED_TOOL_PREFIX`.
 - `rdb-v4-receipts` stores `skills` lifecycle metadata (`status`, `source`, `target_bundle`, `replay_spec_json`), locks interrupted `task_operations` into `UNKNOWN` across restarts, and records `ACCEPTED` / `LANDED` / `COMPLETED` rows in `action_receipts`.
@@ -22,7 +22,7 @@ Preconditions:
 - Start from `launch --evidence-dir out/verify/<run_id>`.
 
 - **Verify HUKS encryption, multi-protocol adapters, and crash UNKNOWN lock via Hypium.** Run `python .agents/skills/verify/scripts/harmony_verify.py test --suite phaseH1Test --evidence-dir out/verify/<run_id>` (or `--suite all`) and confirm `Failure: 0, Error: 0` in `aa_test_phaseH1Test.log`.
-- **Configure protocol and role models in Settings.** Open `Settings` (`tap --drawer-handle` then `tap --exact --text "⚙"`), verify `API 与多协议模型配置` is visible, tap `Anthropic` (`tap --scroll-find --exact --text "Anthropic"`), fill endpoint (`fill --hint "https://open.bigmodel.cn/api/paas/v4" --value "https://api.anthropic.com" --hide-ime`), main model (`fill --hint "如 glm-4.7 / claude-sonnet / gemini-2.5-flash" --value "claude-sonnet-4-5" --hide-ime`), swipe up (`swipe --direction up`), fill vision model (`fill --hint "视觉模型，留空回退主模型" --value "claude-vision-test" --hide-ime`), and tap `保存` (`tap --scroll-find --text "保存"`).
+- **Configure protocol and role models in Settings.** Open `Settings` (`tap --drawer-handle` then `tap --exact --text "⚙"`), verify `API 与多协议模型配置` is visible, tap `Anthropic` (`tap --scroll-find --exact --text "Anthropic"`), fill endpoint (`fill --hint "https://open.bigmodel.cn/api/paas/v4" --value "https://api.anthropic.com" --hide-ime`), main model (`fill --hint "如 glm-4.7 / claude-sonnet / gemini-2.5-flash" --value "claude-sonnet-4-5" --hide-ime`), swipe up (`swipe --direction up`), fill vision model (`fill --hint "视觉模型，留空回退主模型" --value "claude-vision-test" --hide-ime`), and rely on 500ms auto-save (or ensure `apiKey` is populated before tapping `保存`, since `Settings.save()` refuses empty `baseUrl`/`apiKey`/`model`).
 - **Verify cold-restart persistence.** Cold-restart via `launch --evidence-dir out/verify/<run_id>`, reopen `Settings`, scroll to inspect saved values, and assert `https://api.anthropic.com`, `claude-sonnet-4-5`, and `claude-vision-test` remain populated (`expect` + `shot`). Restore `自动` and empty test fields before `cleanup`.
 
 ## Gotchas

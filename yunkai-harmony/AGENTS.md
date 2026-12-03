@@ -4,9 +4,10 @@
 自用鸿蒙 HarmonyOS NEXT **桌面 agent**（手机版 zcode）：打开即对话，agent loop 多步工具调用；@技能名 强制技能 / 自动路由可关；回答=聊天气泡或整页 HTML 画布（eli5 为内置 skill）。独立 git 仓库，纯本地（无 remote）。目录 project/yunkai/yunkai-harmony（09-08 迁入双子结构，兄弟仓 yunkai-android）。eli5 配方与 yunkai-android/app/src/main/res/raw/skill_eli5.md 保持一致，改动须双端同步。
 
 ## 构建与测试
+- **统一验证工具（首选）**：`python .agents/skills/verify/scripts/harmony_verify.py`（子命令 `targets` / `emulator-start` / `build` / `install` / `wake` / `launch` / `doctor` / `test --suite all|logicTest|phaseH1Test|phaseH2Test|phaseH3Test|phaseH4Test` / `inspect` / `dump` / `shot` / `tap` / `fill` / `key` / `swipe` / `expect` / `cleanup`）；特性验证文档见 `.agents/skills/verify/features/README.md`。
 - CLI 构建：`DEVECO_SDK_HOME='D:\Huawei\DevEcoStudio\sdk' node "D:/Huawei/DevEcoStudio/tools/hvigor/bin/hvigorw.js" --mode module -p product=default assembleHap`；**签名构建另需 `PATH` 前缀 DevEco 的 JBR（`/d/Huawei/DevEcoStudio/jbr/bin`，hap-sign-tool 是 jar，缺 java 报 spawn java ENOENT）且加 `--no-daemon`**（daemon 缓存旧 PATH 与旧 signingConfigs）
 - 测试包：同命令加 `-p module=entry@ohosTest`；产物在 `entry/build/default/outputs/{default,ohosTest}/`
-- 单测（模拟器实跑）：`hdc shell aa test -b com.zhuolin.yunkai -m entry_test -s unittest OpenHarmonyTestRunner -s class logicTest`（09-18 安全收口轮后 84/84；用例数随迭代增长，以实跑为准）
+- 单测（模拟器实跑）：`hdc shell aa test -b com.zhuolin.yunkai -m entry_test -s unittest OpenHarmonyTestRunner -s class logicTest`（当前按 `--suite all` 全量跑 `logicTest` + `phaseH1Test`–`phaseH4Test`，最新 108/108 PASS）
 
 ## 全流程测试（run-all）
 清单 `tests/fullflow/manifest.yaml` v2（5 条 cli + 8 条 ui）：门1 含 `device_wake_screen`/`device_unlock_screen`——**息屏时 `aa test` 报 10106102**（developer mode 下无法自动解锁），故唤醒+解锁固化成步骤；门2 由 AI 驱动（hdc + uitest）。
@@ -24,9 +25,18 @@ ArkTS（API 26）+ ArkWeb + RDB。入口 `entry/src/main/ets/`：
 - `tests/fullflow/` 门2 清单 + `drive_harmony.sh` 驱动脚本
 - `theme/` **Schemes**（皮肤 token 层：SkinScheme + clear/aurora × 明暗四实例，AppStorage('scheme') 整体分发）+ ThemeTokens（几何/动效常量）
 - `memory/` 忆枢集成（MemoryStore/注入/摘要/到顶继续，详见 git log 忆枢系列提交）
-- 单测 `entry/src/ohosTest/ets/test/Logic.test.ets`
+- **双轨四协议架构（Phases H1–H4，协议定义于 `service/protocol/Protocols.ets`）**：
+  - `BusinessAction` + RDB v4 回执：`service/business/BusinessActionRouter.ets`、`store/SecretCipher.ets`（HUKS AES-GCM `enc:v1:`）、`store/{TaskOperationRepo,ActionReceiptRepo}.ets`（重启/崩溃挂起操作锁入 `UNKNOWN` 禁止自动重放）、`service/llm/{OpenAiProtocol,AnthropicProtocol,GeminiProtocol}.ets`
+  - 隐私三态与感知漏斗：`service/screen/{PrivacyScreenGate,AvScreenCaptureService,FrameLumaGrid,OfflineOcrService,PerceptionFunnel}.ets` + `native/screen_privacy/`（`libyunkai_screen_privacy.so` NAPI）
+  - `TextInjector` 与云开输入法：`ime/{ImeBridge,ImeTextInjector,YunkaiInputMethodAbility}.ets` + `pages/YunkaiKeyboard.ets`（`BASIC`/`FULL` 安全模式、密码/OTP 拒写与 `editorEpoch` 防误写）
+  - `ScreenDriver` 与闭环执行/蒸馏：`service/hdc/{HdcTransport,CompanionHdcRelayTransport,NativeHdcDirectTransport}.ets`、`scripts/hdc_relay.py`、`service/screen/{UiTestScreenDriver,PageDiffVerifier,WritePlanExecutor,ScreenNotify}.ets`、`service/skill/{TrajectoryRecorder,TrajectoryDistiller,DeterministicReplayer}.ets`、`service/tools/ScreenTools.ets`
+  - `DisplayContainer` 与生态协同：`service/display/{DisplayCapabilityProbe,VirtualDisplayContainer,CompanionDisplayContainer,DisplayContainerRouter}.ets`、`service/ecosystem/{LiveViewService,YunkaiWorkScheduler,BackgroundScheduleService,A2AProviderAdapter,A2AServerLoader,YunkaiAgentExtension}.ets`
+- 单测 `entry/src/ohosTest/ets/test/{Logic,PhaseH1,PhaseH2,PhaseH3,PhaseH4}.test.ets`
 
 ## 硬约束（违反即出坑）
+- **鸿蒙平台硬禁区**：不依赖 `AccessibilityExtensionAbility`（`ScreenSenseExtension` 仅作历史保留）；不申请 `ACCESS_VIRTUAL_SCREEN` / `CAPTURE_SCREEN` / `INJECT_INPUT_EVENTS` 等系统级权限；勿用 `aa start -d <displayId>`（`-d` 是 `deviceId`）；不用 CLI `uitest uiInput` 做多屏分流或中文文本注入
+- **`A2AServerLoader` 动态加载守则**：`ets-loader` 只重写静态 `import ... from '@kit.AgentFrameworkKit'` 为 `@hms:ai.A2A`，动态 `import('@kit.AgentFrameworkKit')` 会编译成无效 `@ohos:AgentFrameworkKit`；必须通过 `A2AServerLoader.ets` 静态导出，且在加载前检查 `canIUse('SystemCapability.AI.Agent.AgentKit')` + `deviceInfo.sdkApiVersion >= 26` + 非模拟器，否则缺失 `com.huawei.hmsapp.hiai.hsp/agentKitHsp` 会触发 ArkCompiler `SIGABRT`
+- **子进程隔离**：`YunkaiWorkScheduler`（`:workScheduler` 进程）仅允许调用 `TaskOperationRepo.listUnknown` 只读巡检，严禁调用 `ensureRecovered` 覆盖主进程健康在途 `LANDED` 记录
 - **皮肤/主题应用只走 `applySkinAndTheme` 单点**；`onConfigurationUpdate` 里**禁止再调 setColorMode**——该回调本身就是 setColorMode 触发的，再调=无限递归栈溢出（jscrash RangeError 真机亲历），回调里只准 `applySkinTokens` 重算 token；ArkTS 常量声明在类后时，类字段默认值/方法体引用它=TDZ ReferenceError（模块初始化 App died 零栈），常量必须上移引用点之前
 - WebView 加载 HTML 一律 data:base64 URL 作 src（明文 loadData/data URI 会截断）；List 内嵌卡禁用 controller.loadData（实测白屏）
 - **双模型分工**：主模型 cfg.model（glm-5.3-flash 对话/调度），use_skill 成功后本轮回调切 AppConfig.longModel（glm-4.7 长文）；glm-5.3-flash 始终深度思考不可关，长页正文会 0 字节

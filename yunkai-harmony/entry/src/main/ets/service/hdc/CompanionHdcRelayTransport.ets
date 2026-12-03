@@ -9,12 +9,14 @@ import {
 
 export class CompanionHdcRelayTransport implements HdcTransport {
   readonly kind: 'COMPANION_RELAY' = 'COMPANION_RELAY';
+  readonly endpointKey: string;
   private readonly relayUrl: string;
   private readonly relayToken: string;
   private readonly timeoutMs: number;
 
   constructor(relayUrl: string, relayToken: string, timeoutMs: number = 15000) {
     this.relayUrl = relayUrl.trim().replace(/\/+$/, '');
+    this.endpointKey = CompanionHdcRelayTransport.normalizeEndpoint(this.relayUrl).toLowerCase();
     this.relayToken = relayToken.trim();
     this.timeoutMs = timeoutMs > 0 ? timeoutMs : 15000;
   }
@@ -82,8 +84,9 @@ export class CompanionHdcRelayTransport implements HdcTransport {
       return { ok: false, displayId: req.displayId, detail: 'relay_insecure_nonlocal_http_blocked' };
     }
     const url = CompanionHdcRelayTransport.normalizeEndpoint(this.relayUrl);
-    const hr = http.createHttp();
+    let hr: http.HttpRequest | null = null;
     try {
+      hr = http.createHttp();
       const headers: Record<string, string> = {
         'Content-Type': 'application/json'
       };
@@ -120,10 +123,12 @@ export class CompanionHdcRelayTransport implements HdcTransport {
         uncertain: true
       };
     } finally {
-      try {
-        hr.destroy();
-      } catch (_e) {
-        // Ignore cleanup failure.
+      if (hr !== null) {
+        try {
+          hr.destroy();
+        } catch (_e) {
+          // Ignore cleanup failure.
+        }
       }
     }
   }

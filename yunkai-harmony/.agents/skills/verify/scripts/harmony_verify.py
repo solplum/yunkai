@@ -36,6 +36,7 @@ SUITE_ALIASES = {
     "phaseh1test": "phaseH1Test",
     "phaseh2test": "phaseH2Test",
     "phaseh3test": "phaseH3Test",
+    "phaseh4test": "phaseH4Test",
     "actsabilitytest": "ActsAbilityTest",
     "abilitytest": "ActsAbilityTest",
     "all": "all",
@@ -1128,7 +1129,12 @@ def cmd_expect(tools: Toolchain, args: argparse.Namespace) -> int:
     while True:
         tree, _ = dump_layout(tools, target, out_path)
         nodes = flatten_nodes(tree)
-        all_texts = [n.text for n in nodes if n.text.strip()]
+        all_texts: list[str] = []
+        for n in nodes:
+            if n.text.strip():
+                all_texts.append(n.text)
+            if n.hint.strip():
+                all_texts.append(n.hint)
         joined = "\n".join(all_texts)
 
         missing = [t for t in (args.text or []) if t not in joined]

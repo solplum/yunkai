@@ -1,6 +1,6 @@
 # Enhanced UI Execution, Page-Diff Verification, and Trajectory Skills
 
-`Settings` (`屏幕感知与云开输入法` card) lets users configure an optional Companion HDC Relay endpoint (`HDC Companion 中继地址（可选）`), HUKS-encrypted bearer token (`HDC Companion 密钥`), custom bundle blacklist (`敏感应用包名黑名单`), and manual resolution for crash-locked `UNKNOWN` operations, while `WritePlanExecutor`, `PageDiffVerifier`, `ScreenTools`, `TrajectoryDistiller`, and `DeterministicReplayer` execute closed-loop UI plans and reviewable trajectory skills.
+`Settings` (`屏幕感知与云开输入法` card) lets users configure an optional Companion HDC Relay endpoint (`HDC Companion 中继地址（可选）`), HUKS-encrypted bearer token (`HDC Companion 密钥`), custom bundle blacklist (`敏感应用包名黑名单（逗号分隔）`), and manual resolution for crash-locked `UNKNOWN` operations, while `WritePlanExecutor`, `PageDiffVerifier`, `ScreenTools`, `TrajectoryDistiller`, and `DeterministicReplayer` execute closed-loop UI plans and reviewable trajectory skills.
 
 ## Sub-features
 
@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-- Open `HistoryDrawer` from `Chat`, tap `⚙` to open `Settings`, and scroll to `屏幕感知与云开输入法` to configure `HDC Companion 中继地址（可选）`, `HDC Companion 密钥`, and `敏感应用包名黑名单`, or tap `人工核销解锁` when `UNKNOWN` locks exist.
+- Open `HistoryDrawer` from `Chat`, tap `⚙` to open `Settings`, and scroll to `屏幕感知与云开输入法` to configure `HDC Companion 中继地址（可选）`, `HDC Companion 密钥`, and `敏感应用包名黑名单（逗号分隔）`, or tap `人工核销解锁` when `UNKNOWN` locks exist.
 - Open `技能库` (`SkillManage`) from `Settings` to inspect `待审核` / `蒸馏` cards (including target bundle and step skeleton) and tap `通过启用` or `丢弃`.
 
 ## Driving it with harmony_verify.py
@@ -22,7 +22,7 @@ Preconditions:
 - Start from `launch --evidence-dir out/verify/<run_id>`.
 
 - **Verify Phase H3 closed loop and trajectory suite via Hypium.** Run `python .agents/skills/verify/scripts/harmony_verify.py test --suite phaseH3Test --evidence-dir out/verify/<run_id>` (or `--suite all`) and confirm `Failure: 0, Error: 0` in `aa_test_phaseH3Test.log`.
-- **Verify relay configuration persistence in Settings.** Open `Settings` (`tap --drawer-handle` then `tap --exact --text "⚙"`), `fill --hint "http://127.0.0.1:18765" --value "http://127.0.0.1:18765" --hide-ime --scroll-find`, `fill --hint "Bearer token" --value "test-token" --hide-ime --scroll-find`, tap `保存`, cold-restart via `launch`, reopen `Settings`, scroll back and confirm the URL persists and token renders masked (`*`), then clear test values before finishing.
+- **Verify relay configuration persistence in Settings.** Open `Settings` (`tap --drawer-handle` then `tap --exact --text "⚙"`), `fill --hint "http://127.0.0.1:18765" --value "http://127.0.0.1:18765" --hide-ime --scroll-find`, `fill --hint "Bearer token（HUKS 密文落盘）" --value "test-token" --hide-ime --scroll-find`, allow 500ms auto-save (or tap `保存` when `baseUrl`/`apiKey`/`model` are already populated), cold-restart via `launch`, reopen `Settings`, scroll back and confirm the URL persists and token renders masked (`*`), then clear test values before finishing.
 - **Verify live Companion HDC relay round-trip (host PC + `hdc rport`).** Start `python scripts/hdc_relay.py --target <serial> --port 18765 --token <token>` and run `hdc -t <serial> rport tcp:18765 tcp:18765`, verify unauthorized POST returns HTTP 401 and authorized `probe`, `probeCapabilities`, `dumpLayout`, and `screenCap` return HTTP 200, then remove `hdc -t <serial> fport rm tcp:18765 tcp:18765` and stop the relay daemon cleanly.
 
 ## Gotchas

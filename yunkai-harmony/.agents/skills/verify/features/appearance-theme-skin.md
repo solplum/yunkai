@@ -29,6 +29,6 @@ Preconditions:
 
 ## Gotchas
 
-- `外观` sits below the `忆枢记忆` card in `Settings`; on smaller viewports, pass `--scroll-find` if `主题` or `壁纸` is below the fold.
+- `外观` sits below the `忆枢记忆` section inside the same top card in `Settings`; on smaller viewports, use `swipe --direction up` before `expect` (which has no `--scroll-find` flag) or pass `--scroll-find` to `tap` if `主题` or `壁纸` is below the fold.
 - `选择图片` opens the system `PhotoViewPicker` outside the app's bundle; testing custom photo picking requires pre-seeded media in the emulator gallery.
 - Always restore `通透` and `跟随系统` at the end of the test so subsequent journeys start from a predictable visual baseline.

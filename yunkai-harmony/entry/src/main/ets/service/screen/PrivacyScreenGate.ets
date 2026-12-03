@@ -23,6 +23,8 @@ export interface PrivacyGateTransition {
   updatedAt: number;
 }
 
+export type PrivacyTakeoverListener = (transition: PrivacyGateTransition) => void;
+
 export class PrivacyScreenGate {
   private state: PrivacyGateState = 'UNKNOWN';
   private privateSceneActive: boolean = false;
@@ -34,6 +36,15 @@ export class PrivacyScreenGate {
   private generation: number = 1;
   private lastReason: string = 'init_fail_closed';
   private lastUpdatedAt: number = 0;
+  private readonly takeoverListeners: Set<PrivacyTakeoverListener> = new Set<PrivacyTakeoverListener>();
+
+  addTakeoverListener(listener: PrivacyTakeoverListener): void {
+    this.takeoverListeners.add(listener);
+  }
+
+  removeTakeoverListener(listener: PrivacyTakeoverListener): void {
+    this.takeoverListeners.delete(listener);
+  }
 
   getState(): PrivacyGateState {
     return this.state;
@@ -256,12 +267,23 @@ export class PrivacyScreenGate {
   }
 
   private snapshot(requiresHumanTakeover: boolean): PrivacyGateTransition {
-    return {
+    const transition: PrivacyGateTransition = {
       state: this.state,
       requiresHumanTakeover: requiresHumanTakeover,
       reason: this.lastReason,
       generation: this.generation,
       updatedAt: this.lastUpdatedAt
     };
+    if (requiresHumanTakeover && this.takeoverListeners.size > 0) {
+      const listeners = Array.from(this.takeoverListeners);
+      for (let i = 0; i < listeners.length; i++) {
+        try {
+          listeners[i](transition);
+        } catch (_e) {
+          // Keep gate transition resilient if an observer fails while releasing resources.
+        }
+      }
+    }
+    return transition;
   }
 }

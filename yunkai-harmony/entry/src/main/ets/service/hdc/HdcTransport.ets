@@ -1,6 +1,6 @@
 export type HdcActionKind =
   'probe' | 'dumpLayout' | 'screenCap' | 'clickAt' | 'swipeBetween' |
-  'pressBack' | 'triggerKey' | 'probeCapabilities' | 'virtualDisplay';
+  'pressBack' | 'triggerKey' | 'probeCapabilities' | 'virtualDisplay' | 'releaseVirtualDisplay';
 
 export interface HdcActionRequest {
   action: HdcActionKind;
@@ -27,6 +27,7 @@ export interface HdcActionResponse {
 
 export interface HdcTransport {
   readonly kind: 'COMPANION_RELAY' | 'NATIVE_DIRECT';
+  readonly endpointKey?: string;
   probe(): Promise<boolean>;
   execAction(req: HdcActionRequest): Promise<HdcActionResponse>;
 }

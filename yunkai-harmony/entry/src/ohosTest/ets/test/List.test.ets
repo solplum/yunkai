@@ -4,6 +4,7 @@ import themeModeTest from './ThemeMode.test';
 import phaseH1Test from './PhaseH1.test';
 import phaseH2Test from './PhaseH2.test';
 import phaseH3Test from './PhaseH3.test';
+import phaseH4Test from './PhaseH4.test';
 
 export default function testsuite() {
   abilityTest();
@@ -12,4 +13,5 @@ export default function testsuite() {
   phaseH1Test();
   phaseH2Test();
   phaseH3Test();
+  phaseH4Test();
 }

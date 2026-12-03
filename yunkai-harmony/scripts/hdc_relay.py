@@ -251,6 +251,13 @@ def handle_action(hdc: str, target: str, payload: dict[str, Any]) -> tuple[int, 
             "detail": "virtual_screen_creation_requires_token_shell_driver",
         }
 
+    if action == "releaseVirtualDisplay":
+        return 200, {
+            "ok": True,
+            "displayId": display_id,
+            "detail": "no_virtual_display_driver_bound",
+        }
+
     return 400, {"ok": False, "displayId": display_id, "detail": f"unsupported_action:{action}"}
 
 
