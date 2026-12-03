@@ -42,6 +42,7 @@ export class ConfigStore {
 
       c.memoryGear = (await p.get('memoryGear', 'strict')) as string;
       c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
+      c.imeSecurityMode = ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
 
       let dirty = false;
       if (apiDecoded.needsMigration && c.apiKey !== '') {
@@ -158,5 +159,39 @@ export class ConfigStore {
 
   static sanitizeMaxSteps(v: number): number {
     return (v === 10 || v === 25 || v === 50) ? v : 25;
+  }
+
+  static sanitizeImeMode(raw: string): string {
+    return raw.trim().toUpperCase() === 'FULL' ? 'FULL' : 'BASIC';
+  }
+
+  static async getImeSecurityMode(ctx: common.Context): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      return ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+    });
+  }
+
+  // Evicts in-process Preferences cache first so :inputMethod extension process reads latest disk value.
+  static async getImeSecurityModeFresh(ctx: common.Context): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      try {
+        await preferences.removePreferencesFromCache(ctx, PREF_APP_CONFIG);
+      } catch (_e) {
+        // Ignore if not yet cached in this process.
+      }
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      return ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+    });
+  }
+
+  static async setImeSecurityMode(ctx: common.Context, mode: string): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const clean = ConfigStore.sanitizeImeMode(mode);
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      await p.put('imeSecurityMode', clean);
+      await p.flush();
+      return clean;
+    });
   }
 }

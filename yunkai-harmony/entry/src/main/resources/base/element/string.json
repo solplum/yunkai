@@ -11,6 +11,22 @@
     {
       "name": "EntryAbility_label",
       "value": "云开"
+    },
+    {
+      "name": "YunkaiIme_desc",
+      "value": "云开免剪贴板中文与安全输入法扩展"
+    },
+    {
+      "name": "YunkaiIme_label",
+      "value": "云开输入法"
+    },
+    {
+      "name": "YunkaiIme_subtype_zh",
+      "value": "中文"
+    },
+    {
+      "name": "YunkaiIme_subtype_en",
+      "value": "English"
     }
   ]
 }

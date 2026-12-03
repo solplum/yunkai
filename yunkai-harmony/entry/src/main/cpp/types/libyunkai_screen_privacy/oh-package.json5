@@ -1,0 +1,6 @@
+{
+  "name": "libyunkai_screen_privacy.so",
+  "types": "./index.d.ts",
+  "version": "1.0.0",
+  "description": "Native AVScreenCapture privacy callback NAPI bridge for Yunkai."
+}

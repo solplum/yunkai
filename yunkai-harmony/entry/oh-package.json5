@@ -5,6 +5,8 @@
   "main": "",
   "author": "",
   "license": "",
-  "dependencies": {}
+  "dependencies": {
+    "libyunkai_screen_privacy.so": "file:./src/main/cpp/types/libyunkai_screen_privacy"
+  }
 }
 

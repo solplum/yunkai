@@ -34,6 +34,7 @@ SUITE_ALIASES = {
     "logictest": "logicTest",
     "thememodetest": "themeModeTest",
     "phaseh1test": "phaseH1Test",
+    "phaseh2test": "phaseH2Test",
     "actsabilitytest": "ActsAbilityTest",
     "abilitytest": "ActsAbilityTest",
     "all": "all",

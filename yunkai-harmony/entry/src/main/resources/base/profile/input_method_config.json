@@ -1,0 +1,20 @@
+{
+  "subtypes": [
+    {
+      "name": "zh_CN",
+      "id": "yunkai_zh_cn",
+      "label": "$string:YunkaiIme_subtype_zh",
+      "mode": "lower",
+      "locale": "zh-Hans-CN",
+      "icon": "$media:app_icon"
+    },
+    {
+      "name": "en_US",
+      "id": "yunkai_en_us",
+      "label": "$string:YunkaiIme_subtype_en",
+      "mode": "lower",
+      "locale": "en-US",
+      "icon": "$media:app_icon"
+    }
+  ]
+}

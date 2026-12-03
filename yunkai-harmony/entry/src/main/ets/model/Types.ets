@@ -87,6 +87,7 @@ export class AppConfig {
   searchKeyDecryptFailed: boolean = false;
   memoryGear: string = 'strict';      // 忆枢隐私挡位（strict|standard|free，未知回退 strict）
   maxSteps: number = 25;              // 忆枢任务步数三档（10/25/50，非法收敛 25）
+  imeSecurityMode: string = 'BASIC';  // 云开输入法安全模式（BASIC|FULL，默认 BASIC）
 }
 
 // Agent 技能配方：skills 表一行（内置 eli5 与用户自建/蒸馏技能共用）

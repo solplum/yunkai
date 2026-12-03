@@ -5,6 +5,7 @@
     "pages/Chat",
     "pages/Canvas",
     "pages/SkillManage",
-    "pages/MemoryManage"
+    "pages/MemoryManage",
+    "pages/YunkaiKeyboard"
   ]
 }

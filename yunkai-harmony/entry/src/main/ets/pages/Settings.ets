@@ -14,6 +14,8 @@ import { WallpaperLayer } from '../common/WallpaperLayer';
 import { applySkinAndTheme, THEME_DARK, THEME_LIGHT, THEME_SYSTEM } from '../common/ThemeMode';
 import { SKIN_AURORA, SKIN_CLEAR } from '../theme/Schemes';
 import { ModelConfigCard, ModelSelectOption } from './components/ModelConfigCard';
+import { ScreenAndImeCard } from './components/ScreenAndImeCard';
+import { ImeBridge } from '../ime/ImeBridge';
 
 const APP_NAME: string = '云开';
 
@@ -54,10 +56,12 @@ struct Settings {
   // 忆枢 M5b：隐私挡位 + 任务步数（选中即写，独立于「保存」）
   @State memoryGear: string = 'strict';
   @State maxSteps: number = 25;
+  @State imeSecurityMode: string = 'BASIC';
   @State versionName: string = '';
   // 自动保存防抖定时器（-1=无挂起）；输入停顿 500ms 后落盘，离页时兜底冲刷
   private saveTimer: number = -1;
   private configLoaded: boolean = false;
+  private imeSelectionSeq: number = 0;
   private apiKeyDecryptFailed: boolean = false;
   private searchKeyDecryptFailed: boolean = false;
 
@@ -79,6 +83,14 @@ struct Settings {
       .then((g: string) => { this.memoryGear = g; });
     ConfigStore.getMaxSteps(this.ctx())
       .then((n: number) => { this.maxSteps = n; });
+    const initImeSeq = this.imeSelectionSeq;
+    ConfigStore.getImeSecurityMode(this.ctx())
+      .then((m: string) => {
+        if (this.imeSelectionSeq === initImeSeq) {
+          this.imeSecurityMode = m;
+          ImeBridge.shared.setSecurityMode(m);
+        }
+      });
   }
 
   // 离页兜底：尚有未落盘的输入立即写入（自动保存的产品动机就是防丢，500ms 窗口内退出也不能漏）
@@ -117,7 +129,23 @@ struct Settings {
     ConfigStore.setMaxSteps(this.ctx(), steps);
   }
 
+  private pickImeMode(mode: string): void {
+    const prev = this.imeSecurityMode;
+    const clean = ConfigStore.sanitizeImeMode(mode);
+    const seq = ++this.imeSelectionSeq;
+    this.imeSecurityMode = clean;
+    ImeBridge.shared.setSecurityMode(clean);
+    ConfigStore.setImeSecurityMode(this.ctx(), clean).catch((_e: Error): void => {
+      if (this.imeSelectionSeq === seq) {
+        this.imeSecurityMode = prev;
+        ImeBridge.shared.setSecurityMode(prev);
+        this.toast('输入法安全模式保存失败，已恢复原设置');
+      }
+    });
+  }
+
   private async loadConfig(): Promise<void> {
+    const loadImeSeq = this.imeSelectionSeq;
     const cfg: AppConfig = await ConfigStore.load(this.ctx());
     this.baseUrl = cfg.baseUrl;
     this.apiKey = cfg.apiKey;
@@ -129,6 +157,12 @@ struct Settings {
     this.autoRoute = cfg.autoRoute;
     this.searchProvider = cfg.searchProvider;
     this.searchApiKey = cfg.searchApiKey;
+    this.memoryGear = cfg.memoryGear;
+    this.maxSteps = cfg.maxSteps;
+    if (this.imeSelectionSeq === loadImeSeq) {
+      this.imeSecurityMode = cfg.imeSecurityMode;
+      ImeBridge.shared.setSecurityMode(cfg.imeSecurityMode);
+    }
     this.apiKeyDecryptFailed = cfg.apiKeyDecryptFailed;
     this.searchKeyDecryptFailed = cfg.searchKeyDecryptFailed;
     this.configLoaded = true;
@@ -149,6 +183,7 @@ struct Settings {
     c.autoRoute = this.autoRoute;
     c.searchProvider = this.searchProvider;
     c.searchApiKey = this.searchApiKey.trim();
+    c.imeSecurityMode = this.imeSecurityMode;
     return c;
   }
 
@@ -520,6 +555,13 @@ struct Settings {
             .fontSize(12).fontColor(this.scheme.textLow).width('100%')
         }
         .glassCard(this.scheme)
+
+        // ===== 屏幕感知与云开输入法卡片 =====
+        ScreenAndImeCard({
+          scheme: this.scheme,
+          imeSecurityMode: $imeSecurityMode,
+          onSelectMode: (m: string) => { this.pickImeMode(m); }
+        })
 
         // ===== 技能库入口 =====
         Row() {

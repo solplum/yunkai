@@ -51,6 +51,21 @@
         ]
       },
       {
+        "name": "YunkaiInputMethodAbility",
+        "srcEntry": "./ets/ime/YunkaiInputMethodAbility.ets",
+        "description": "$string:YunkaiIme_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:YunkaiIme_label",
+        "type": "inputMethod",
+        "exported": true,
+        "metadata": [
+          {
+            "name": "ohos.extension.input_method",
+            "resource": "$profile:input_method_config"
+          }
+        ]
+      },
+      {
         "name": "EntryBackupAbility",
         "srcEntry": "./ets/entrybackupability/EntryBackupAbility.ets",
         "type": "backup",
