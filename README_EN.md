@@ -12,141 +12,132 @@
   <a href="README.md">简体中文</a> &nbsp;|&nbsp; English
 </p>
 
+**Yunkai is a phone AI assistant that reads your screen, acts inside apps under your approval rules, remembers your preferences, and keeps your API keys and memories on your device.**
+
+Unlike cloud-hosted chat apps, Yunkai has no intermediary proxy server. Document parsing runs on-device and your credentials (encrypted on Android via `AndroidKeyStore`), chat history, and personal memory stay stored on your phone, while Q&A prompts, relevant context, and summaries connect straight to the model endpoint you configure.
+
 ---
-
-## What is Yunkai?
-
-> **Yunkai is an AI assistant that lives on your phone: it reads your screen, operates apps on your behalf, and remembers your preferences over time — while all data stays on the device.**
-
-Unlike web-based AI chat, Yunkai is not a chat window. It is an assistant that can **see** and **act**:
-
-- **See** — it reads what is currently on your screen and understands which page you are on;
-- **Act** — it performs taps, swipes and typing for you under **three-tier confirmation (`SMART` / `STRICT` / `FULL_AUTO`)** and automatic sensitive-screen pauses;
-- **Remember** — it stores your preferences and important facts as local memory, getting more personal over time;
-- **Local** — your API keys (AES-GCM encrypted via `AndroidKeyStore` on Android), conversations and memory live entirely on the device. No middleman servers involved.
-
-Available for **Android 11+** (full chat + screen-automation agent) and **HarmonyOS NEXT** (local chat, Yishu memory and canvas agent).
 
 ## Demo
 
 ![Yunkai demo](docs/screenshots/demo.gif)
 
+Watch the full 52-second narrated walkthrough covering screen reading, three-tier plan cards, sensitive pauses, and local privacy: [Open 720p MP4 preview](docs/screenshots/demo-preview.mp4)
+
+## What can Yunkai do for you
+
+| Everyday scenario | What Yunkai does |
+|---|---|
+| Ask something without leaving your current app | Tap the floating ball to open a half-screen panel and ask about what is on screen (Android) |
+| "Open settings and change this option for me" | Shows a live step plan card and executes under your chosen approval tier, pausing on gated steps (Android) |
+| Stop repeating personal context | Stores preferences and key facts locally and surfaces relevant memories in new chats |
+| Read long files on your phone | Parse `docx`, `xlsx`, `txt`, or images locally (plus text-based `PDF` on Android) and ask questions right away |
+| Learn or think in a visual way | Import custom `@skill` playbooks or try the built-in `@eli5` interactive HTML explainer canvas |
+
 ## Screenshots
 
-| Main chat | Write-action approval card |
-|---|---|
-| ![Main chat](docs/screenshots/harmony_dark.png) | ![Plan card](docs/screenshots/android_plan_card.png) |
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android_chat.png" width="200" alt="Android main chat and floating ball"><br>
+      <sub><b>Android main chat</b><br>Dark glass UI and floating ball</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android_screen_sense.png" width="200" alt="Android screen perception and virtual display"><br>
+      <sub><b>Android screen sense</b><br>Accessibility, clipboard guard, and virtual display</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android_blacklist.png" width="200" alt="Android privacy blacklist manager"><br>
+      <sub><b>Android privacy blacklist</b><br>Blocked apps and visual learning set</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/harmony_dark.png" width="200" alt="HarmonyOS Yishu privacy and settings"><br>
+      <sub><b>HarmonyOS Yishu &amp; settings</b><br>Three-tier memory privacy and themes</sub>
+    </td>
+  </tr>
+</table>
 
-| Floating-ball chat panel | Blocked-apps manager |
-|---|---|
-| ![Chat panel](docs/screenshots/android_flash_answer.png) | ![Blacklist](docs/screenshots/android_blacklist.png) |
+## Safety and privacy, without the guesswork
 
-## What can it do for you?
+Yunkai is designed to stay out of your way during normal tasks while stopping immediately on sensitive or uncertain states:
 
-| Scenario | What Yunkai does |
-|----------|------------------|
-| Ask something while inside any app | Tap the floating ball and chat in a half-screen panel without leaving the app (Android) |
-| "Send this message to Zhang" | Yunkai submits an action plan, executes according to your safety tier, and pauses for approval on sensitive/high-risk steps (Android) |
-| Stop repeating yourself | It remembers your preferences and key facts, and brings them into new conversations automatically |
-| Drowning in documents | Hand it docx / xlsx / txt / images (plus PDF on Android) and just ask about the content |
-| Make AI an expert in your field | Import your own "skill" playbooks, or use the built-in explainer and advisor skills |
+1. **See clearly before tapping**: Reads the accessibility tree first, then combines offline text recognition and visual grounding when controls lack labels. After every step, Yunkai checks if the screen responded without errors and aborts stale coordinates on no-op actions, unexpected cross-app overlays, or `FLAG_SECURE` protected screens.
+2. **Live plan cards with three comfort levels**: Multi-step screen actions show a step plan card and execute under your chosen tier, pausing only on gated steps. **AI 自审 (`SMART`, default)** pauses on flagged risks, sensitive text, blacklisted apps, occlusion, or unreadable screens; **事事过问 (`STRICT`)** also confirms every text input; **完全访问 (`FULL_AUTO`)** skips confirmation prompts while still halting on `FLAG_SECURE`, blacklisted apps, or verification failures.
+3. **Instant halt on sensitive screens and crash-safe recovery**: Payment screens, verification codes, password fields, or sensitive text to be entered trigger an immediate pause (except in `FULL_AUTO`). Built-in common banking and payment apps are blocked from screen reading and capture out of the box (customizable). If a run crashes or is interrupted mid-gesture, an on-device operation journal locks the state until you inspect your phone screen, preventing blind duplicate taps.
+4. **Keys and memory stay on your device**: Android encrypts model and search API keys with `AndroidKeyStore`. Yishu memory and stored chat body messages pass through local search and three privacy modes (**strict** blocks and redacts pattern-matched secrets, ID numbers, and Luhn-checked bank cards before storage; **standard** allows secrets while blocking IDs and bank cards; **free** skips filtering). Conversations, image questions, and client-scheduled summaries connect directly to the model endpoint you configure.
 
-## Features
+On Android 14+, you can also enable an isolated background **VirtualDisplay** via Shizuku or wireless ADB so tasks do not take over your foreground screen, and distill eligible multi-step runs into redacted `@skill` drafts you can approve for reuse.
 
-| Capability | Android | HarmonyOS NEXT |
-|------|:---:|:---:|
-| Agent loop (multi-step tool calling / cancel / streaming / dual-track search) | ✅ | ✅ |
-| Screen perception: accessibility tree → structured UI list + screenshot grounding | ✅ | — ¹ |
-| Write actions: plan card → 3-tier confirmation (`SMART` / `STRICT` / `FULL_AUTO`) → gesture execution | ✅ | — ¹ |
-| Safety state machine: sensitive pause / crash journal lock / foreground verification | ✅ | — ¹ |
-| Privacy blacklist (banking / payment apps denied from screen reading by default) | ✅ | — ¹ |
-| Floating ball + half/full-screen chat panel (3 opacity levels) | ✅ | — ² |
-| Quick-settings tile entry | ✅ | — ² |
-| Yishu memory engine (summarization / BM25 retrieval / 3-tier privacy redaction) | ✅ | ✅ |
-| Skill system (@skill / auto routing / explainer canvas, two built-ins) | ✅ | ✅ |
-| Document Q&A (images / txt / docx / xlsx / PDF) | ✅ | ✅ (no PDF) |
-| Three theme levels + two skins | ✅ | ✅ |
+## Platform comparison
 
-> ¹ Commercial HarmonyOS NEXT restricts sideloaded third-party accessibility services to AppGallery-reviewed apps and provides no third-party screenshot API; only an accessibility skeleton exists on HarmonyOS.
-> ² HarmonyOS NEXT does not permit global floating-ball overlays; the experimental quick-card entry was removed in favor of the main desktop agent flow.
+| Capability | Android (11+) | HarmonyOS NEXT (API 26) |
+|---|:---:|:---:|
+| Multi-step agent chat (streaming, cancel, Bing/DeepSeek search) | Yes | Yes |
+| Multi-protocol models (OpenAI / Anthropic / Gemini, per-role models) | Yes | OpenAI-compatible |
+| Screen reading (accessibility tree + offline OCR + vision + step check) | Yes | Not wired ¹ |
+| Safe screen actions (plan card, 3-tier confirmation, sensitive pause, crash lock) | Yes | Not wired ¹ |
+| Background `VirtualDisplay` (Android 14+, via Shizuku or wireless ADB) | Yes | N/A ¹ |
+| Privacy blacklist (built-in common banking and payment apps blocked, customizable) | Yes | Not wired ¹ |
+| Floating ball, half-screen quick panel, and quick-settings tile | Yes | N/A ² |
+| Yishu local memory (client-scheduled summaries, BM25 search, 3-tier privacy) | Yes | Yes |
+| Skills & visual canvas (`@skill`, auto-routing, trajectory SOPs, HTML canvas) | Yes | Yes (no trajectory SOP) |
+| Local document parsing & Q&A (zero 3rd-party deps for image/txt/docx/xlsx) | Yes (text PDF via PdfBox-Android) | Yes (no PDF yet) |
 
-## Engineering Highlights
+> ¹ Commercial HarmonyOS NEXT restricts sideloaded third-party accessibility services to AppGallery-reviewed apps and provides no third-party screenshot API; only a screen-sense skeleton exists.
+> ² HarmonyOS NEXT does not expose global floating-ball overlay windows to standard apps, so the HarmonyOS client focuses on the in-app desktop experience.
 
-- **Shared core, platform-specialized execution** — Android (Kotlin 2.0 / Compose) and HarmonyOS NEXT (ArkTS) share the Agent loop, Yishu memory model, and skill/canvas protocols, while OS automation and secure storage evolve independently per platform capability.
-- **Screen-perception safety model (Android)** — write actions flow through `propose_plan` and the `WritePlanExecutor` state machine with three confirmation tiers (`SMART` / `STRICT` / `FULL_AUTO`), sensitive-page pauses, and a crash-safe `OperationJournal` that locks unknown outcomes for manual review instead of blindly replaying gestures.
-- **Yishu memory engine** — on-device BM25 retrieval + conversation summarization + three privacy levels with pre-storage transcript redaction; at the strictest level, sensitive values you speak are redacted before persistence.
-- **Prompt-injection defense** — all external content returned by tools (web pages / search results / documents) is uniformly marked as untrusted data; instruction-like text inside it is never executed, breaking "hidden instructions in web pages manipulate the assistant" attack chains.
-- **Dependency-free document parsing** — docx / xlsx extracted via a self-built zip + XML parser, plus local PDF extraction on Android; document content never leaves the device.
-- **Testable end to end** — **290+** Android JVM unit tests, **86+** HarmonyOS test cases, plus AI-driven emulator acceptance checklists.
+## Quick start
 
-## Architecture
+1. Install or build the app, open **Settings**, and enter your model API URL, API key, and model name.
+2. On Android, turn on **Screen Sense** under Settings and grant the system accessibility service to enable screen reading and automation.
+3. Keep **Floating Ball** enabled if you want quick half-screen Q&A inside other apps.
 
-```mermaid
-flowchart LR
-    UI["UI Layer\nMain chat / floating panel / plan card / settings"] --> VM["ChatViewModel\nShared brain"]
-    VM --> Loop["AgentLoop\nMulti-step tool calling / cancel / events"]
-    Loop --> Tools
-    subgraph Tools [Tool Layer]
-        Builtin["Built-in tools\nSearch / web / document extraction"]
-        Screen["Screen perception (Android)\nUI tree / screenshot / app list"]
-        Write["Write-action state machine (Android)\nplan card → 3-tier confirm → execution"]
-        Memory["Yishu memory\nsummarize / retrieve / archive"]
-        Skill["Skill system\n@skill / routing / canvas"]
-    end
-    Loop --> LLM["LlmClient\nOpenAI-compatible / streaming"]
-    Tools --> Store[("Local storage\nRoom + Keystore (Android)\nRDB + Preferences (HarmonyOS)")]
-    Memory --> Store
-```
+### Build from source
 
-- **Android**: Kotlin 2.0 / Compose / Room / DataStore + Keystore / AccessibilityService (`takeScreenshot` requires API 30+, hence minSdk 30)
-- **HarmonyOS**: ArkTS / API 26 / RDB / Preferences / accessibility extension skeleton (separate process, gated by AppGallery)
-
-## Safety & Privacy
-
-Yunkai is built around "**minimal interruption by default, hard stop on high-risk or unknown states**":
-
-1. **Plan cards & 3-tier confirmation**: write actions go through `propose_plan` and pause per your chosen tier (`SMART` / `STRICT` / `FULL_AUTO`) on flagged or outbound actions;
-2. **Sensitive guard**: on-screen keywords (payments / transfers / verification codes), password fields, or sensitive typed text trigger an immediate pause (except in `FULL_AUTO`);
-3. **Crash journal & unknown lock**: Android persists pending steps in `OperationJournal`, halting on unknown outcomes or interruptions for manual verification rather than blind replay;
-4. **Blacklist by default**: banking / payment apps are denied from screen reading and screenshots out of the box; users can add more;
-5. **Local Keystore & privacy levels**: Android encrypts model and search API keys with `AndroidKeyStore` AES-GCM; at the strictest memory level, sensitive transcripts are redacted before storage;
-6. **Injection defense**: external content is always treated as data, never as instructions (see Engineering Highlights);
-7. **Document guard**: parsing enforces size limits and content truncation to prevent resource exhaustion.
-
-## Build & Run
-
-Model access on both platforms uses the **OpenAI-compatible protocol**: bring your own base URL and API key, stored on-device only; web search supports both **Bing (keyless)** and **DeepSeek Search**.
-
-### Android
+**Android** (`minSdk 30` / Android 11+, `targetSdk 36`):
 
 ```bash
 cd yunkai-android
-# Open in Android Studio, or from the command line:
-./gradlew assembleDebug          # output at app/build/outputs/apk/
-./gradlew testDebugUnitTest      # JVM unit tests
+./gradlew assembleDebug          # outputs app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest      # runs JVM unit tests
 ```
 
-minSdk 30 (accessibility screenshots require API 30+). Verified on real MIUI devices.
-
-### HarmonyOS NEXT
+**HarmonyOS NEXT** (DevEco Studio / Hvigor, API 26):
 
 ```bash
 cd yunkai-harmony
-# Open in DevEco Studio (API 26), or from the command line:
 hvigorw --mode module -p product=default assembleHap
 ```
 
-First run: enter endpoint and API key in Settings → enable Screen Perception → grant the accessibility service in system settings.
+<details>
+<summary>Technical architecture and verification details (for developers)</summary>
 
-## Testing
+### Architecture and key components
 
-| Layer | Content |
-|---|---|
-| Code review | checklist-based walkthrough before merging |
-| Unit tests | Android JVM **290+** cases / HarmonyOS **86+** cases |
-| End-to-end | AI-driven full-path acceptance on emulators, executed via ADB / HDC + UI automation with screenshot evidence |
+```mermaid
+flowchart LR
+    UI["UI Layer\nMain chat / floating panel / plan card / settings"] --> VM["Session coordinator\nChatViewModel (Android)\nChat.ets (HarmonyOS)"]
+    VM --> Loop["AgentLoop\nMulti-step tools / tool-output boundary"]
+    Loop --> Builtin["Built-in tools\nBing / DeepSeek search / local doc parser"]
+    Loop --> Screen["Screen engine (Android)\nA11y + offline OCR / VirtualDisplay / PostActionVerifier"]
+    Loop --> Guard["Safety state machine (Android)\nWritePlanExecutor / SensitivePaused / OperationJournal"]
+    Loop --> Memory["Yishu memory\nBM25 search / summaries / PrivacyGate"]
+    Loop --> Skill["Skills &amp; canvas\n@skill / trajectory SOPs / sandboxed WebView"]
+    Loop --> LLM["Model client\nLlmClient + ModelAdapter (Android)\nLlmClient OpenAI-compat (HarmonyOS)"]
+    Screen --> Store[("Local storage\nRoom + AndroidKeyStore AES-GCM\nRDB + Preferences")]
+    Memory --> Store
+```
 
-Both platforms share the same Yishu test vectors (retrieval / migration / privacy gate), byte-for-byte identical.
+- **Execution & verification**: Write plans go through `propose_plan` and `WritePlanExecutor`, with `PostActionVerifier` and `PageDiffEvaluator` verifying app launches, text inputs, or node-hash and luminance-grid diffs per action type. `FileOperationJournal` persists step markers via `fd.sync` and `ATOMIC_MOVE` before gestures, clears them after verification, and locks interrupted runs with unresolved markers into `PlanState.Unknown` on restart.
+- **Crypto, privacy & injection boundaries**: Android `SecretCipher` manages 256-bit `AES-GCM` keys in `AndroidKeyStore`; `PrivacyGate` enforces identical `strict` / `standard` / `free` matrices in Kotlin and ArkTS. Document extraction (`txt`, `docx`, `xlsx` with zero 3rd-party deps; text-based PDF on Android via `PdfBox-Android`) runs on-device before sending truncated text or compressed images to your configured model endpoint. Web pages, search results, and Android text/document attachments are prefixed with `UNTRUSTED_TOOL_PREFIX` to reduce prompt injection (image attachments and direct HarmonyOS chat attachments are sent inside user message content).
+
+### Test suite and shared vectors
+
+- **Unit tests**: **340** Android JVM `@Test` cases and **90** HarmonyOS test cases declared in source (`89` in `ohosTest`, including `86` in `Logic.test.ets`, plus `1` local unit test).
+- **Cross-platform vectors**: Shared `bm25_cases.json`, `migrate_cases.json`, and `privacy_cases.json` vectors verified byte-for-byte across Android and HarmonyOS.
+- **End-to-end checks**: Emulator and device UI flows covering screen perception, `FLAG_SECURE` takeover, `OperationJournal` recovery, and live model protocol chains.
+
+</details>
 
 ## License
 
