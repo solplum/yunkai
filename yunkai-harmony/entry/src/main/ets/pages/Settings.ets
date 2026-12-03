@@ -7,6 +7,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { AppConfig } from '../model/Types';
 import { ConfigStore } from '../store/ConfigStore';
+import { TaskOperationRepo } from '../store/TaskOperationRepo';
 import { LlmClient } from '../service/LlmClient';
 import { ThemeTokens } from '../theme/ThemeTokens';
 import { SkinScheme, CLEAR_LIGHT } from '../theme/Schemes';
@@ -57,6 +58,10 @@ struct Settings {
   @State memoryGear: string = 'strict';
   @State maxSteps: number = 25;
   @State imeSecurityMode: string = 'BASIC';
+  @State relayUrl: string = '';
+  @State relayToken: string = '';
+  @State screenBlacklistRaw: string = '';
+  @State unknownLockCount: number = 0;
   @State versionName: string = '';
   // 自动保存防抖定时器（-1=无挂起）；输入停顿 500ms 后落盘，离页时兜底冲刷
   private saveTimer: number = -1;
@@ -64,6 +69,7 @@ struct Settings {
   private imeSelectionSeq: number = 0;
   private apiKeyDecryptFailed: boolean = false;
   private searchKeyDecryptFailed: boolean = false;
+  private relayTokenDecryptFailed: boolean = false;
 
   private ctx(): common.UIAbilityContext {
     return getContext(this) as common.UIAbilityContext;
@@ -159,16 +165,32 @@ struct Settings {
     this.searchApiKey = cfg.searchApiKey;
     this.memoryGear = cfg.memoryGear;
     this.maxSteps = cfg.maxSteps;
+    this.relayUrl = cfg.relayUrl;
+    this.relayToken = cfg.relayToken;
+    this.screenBlacklistRaw = cfg.screenBlacklistRaw;
     if (this.imeSelectionSeq === loadImeSeq) {
       this.imeSecurityMode = cfg.imeSecurityMode;
       ImeBridge.shared.setSecurityMode(cfg.imeSecurityMode);
     }
     this.apiKeyDecryptFailed = cfg.apiKeyDecryptFailed;
     this.searchKeyDecryptFailed = cfg.searchKeyDecryptFailed;
+    this.relayTokenDecryptFailed = cfg.relayTokenDecryptFailed;
+    try {
+      const unknownOps = await TaskOperationRepo.listUnknown(this.ctx());
+      this.unknownLockCount = unknownOps.length;
+    } catch (_e) {
+      this.unknownLockCount = 0;
+    }
     this.configLoaded = true;
-    if (this.apiKeyDecryptFailed || this.searchKeyDecryptFailed) {
+    if (this.apiKeyDecryptFailed || this.searchKeyDecryptFailed || this.relayTokenDecryptFailed) {
       this.toast('密钥解密失败，已保留原密文；如需更换请重新输入密钥');
     }
+  }
+
+  private async resolveUnknownLocks(): Promise<void> {
+    const cleared = await TaskOperationRepo.resolveAllUnknown(this.ctx());
+    this.unknownLockCount = 0;
+    this.toast(`已核销解锁 ${cleared} 条挂起写状态`);
   }
 
   private collect(): AppConfig {
@@ -184,6 +206,9 @@ struct Settings {
     c.searchProvider = this.searchProvider;
     c.searchApiKey = this.searchApiKey.trim();
     c.imeSecurityMode = this.imeSecurityMode;
+    c.relayUrl = this.relayUrl.trim();
+    c.relayToken = this.relayToken.trim();
+    c.screenBlacklistRaw = this.screenBlacklistRaw.trim();
     return c;
   }
 
@@ -222,6 +247,10 @@ struct Settings {
     cfg.searchProvider = this.searchProvider;
     cfg.searchApiKey = this.searchApiKey.trim();
     cfg.searchKeyDecryptFailed = this.searchKeyDecryptFailed && cfg.searchApiKey === '';
+    cfg.relayUrl = this.relayUrl.trim();
+    cfg.relayToken = this.relayToken.trim();
+    cfg.relayTokenDecryptFailed = this.relayTokenDecryptFailed && cfg.relayToken === '';
+    cfg.screenBlacklistRaw = this.screenBlacklistRaw.trim();
     await ConfigStore.save(this.ctx(), cfg);
   }
 
@@ -560,7 +589,13 @@ struct Settings {
         ScreenAndImeCard({
           scheme: this.scheme,
           imeSecurityMode: $imeSecurityMode,
-          onSelectMode: (m: string) => { this.pickImeMode(m); }
+          relayUrl: $relayUrl,
+          relayToken: $relayToken,
+          screenBlacklistRaw: $screenBlacklistRaw,
+          unknownLockCount: this.unknownLockCount,
+          onSelectMode: (m: string) => { this.pickImeMode(m); },
+          onAutoSave: () => { this.autoSave(); },
+          onResolveUnknownLocks: () => { this.resolveUnknownLocks(); }
         })
 
         // ===== 技能库入口 =====

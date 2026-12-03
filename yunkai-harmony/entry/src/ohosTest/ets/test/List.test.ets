@@ -3,6 +3,7 @@ import logicTest from './Logic.test';
 import themeModeTest from './ThemeMode.test';
 import phaseH1Test from './PhaseH1.test';
 import phaseH2Test from './PhaseH2.test';
+import phaseH3Test from './PhaseH3.test';
 
 export default function testsuite() {
   abilityTest();
@@ -10,4 +11,5 @@ export default function testsuite() {
   themeModeTest();
   phaseH1Test();
   phaseH2Test();
+  phaseH3Test();
 }

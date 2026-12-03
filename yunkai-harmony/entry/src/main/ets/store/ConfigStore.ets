@@ -43,6 +43,12 @@ export class ConfigStore {
       c.memoryGear = (await p.get('memoryGear', 'strict')) as string;
       c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
       c.imeSecurityMode = ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+      c.relayUrl = (await p.get('relayUrl', '')) as string;
+      const rawRelayToken = (await p.get('relayToken', '')) as string;
+      const relayDecoded = await decodeStoredSecret(rawRelayToken, cipher);
+      c.relayToken = relayDecoded.value;
+      c.relayTokenDecryptFailed = relayDecoded.decryptFailed;
+      c.screenBlacklistRaw = (await p.get('screenBlacklistRaw', '')) as string;
 
       let dirty = false;
       if (apiDecoded.needsMigration && c.apiKey !== '') {
@@ -59,6 +65,13 @@ export class ConfigStore {
           dirty = true;
         }
       }
+      if (relayDecoded.needsMigration && c.relayToken !== '') {
+        const currentRawRelay = (await p.get('relayToken', '')) as string;
+        if (currentRawRelay === rawRelayToken) {
+          await p.put('relayToken', await cipher.encrypt(c.relayToken));
+          dirty = true;
+        }
+      }
       if (dirty) {
         await p.flush();
       }
@@ -71,6 +84,7 @@ export class ConfigStore {
       // Encrypt secrets BEFORE mutating any Preferences field so an encryption failure leaves prior config intact.
       const encApiKey = cfg.apiKey !== '' ? await cipher.encrypt(cfg.apiKey) : '';
       const encSearchKey = cfg.searchApiKey !== '' ? await cipher.encrypt(cfg.searchApiKey) : '';
+      const encRelayToken = cfg.relayToken !== '' ? await cipher.encrypt(cfg.relayToken) : '';
 
       const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
       await p.put('baseUrl', cfg.baseUrl);
@@ -90,6 +104,11 @@ export class ConfigStore {
       }
       await p.put('memoryGear', cfg.memoryGear);
       await p.put('maxSteps', ConfigStore.sanitizeMaxSteps(cfg.maxSteps));
+      await p.put('relayUrl', cfg.relayUrl);
+      if (!(cfg.relayToken === '' && cfg.relayTokenDecryptFailed)) {
+        await p.put('relayToken', encRelayToken);
+      }
+      await p.put('screenBlacklistRaw', cfg.screenBlacklistRaw);
       await p.flush();
     });
   }

@@ -19,3 +19,5 @@ build.sh
 entry/src/main/ets/.mimosa/
 tests/fullflow/.mimosa/
 build.sh
+**/__pycache__/
+*.pyc

@@ -168,6 +168,17 @@ export class TaskOperationRepo {
     );
   }
 
+  static async resolveAllUnknown(ctx: common.Context): Promise<number> {
+    const list = await TaskOperationRepo.listUnknown(ctx);
+    const store = await Db.get(ctx);
+    const now = Date.now();
+    await store.executeSql(
+      `UPDATE task_operations SET state = 'RESOLVED', updated_at = ? WHERE state = 'UNKNOWN'`,
+      [now]
+    );
+    return list.length;
+  }
+
   static async deleteByPlanId(ctx: common.Context, planId: string): Promise<void> {
     const store = await Db.get(ctx);
     await store.executeSql('DELETE FROM task_operations WHERE plan_id = ?', [planId]);

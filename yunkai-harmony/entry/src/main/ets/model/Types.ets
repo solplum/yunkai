@@ -88,6 +88,10 @@ export class AppConfig {
   memoryGear: string = 'strict';      // 忆枢隐私挡位（strict|standard|free，未知回退 strict）
   maxSteps: number = 25;              // 忆枢任务步数三档（10/25/50，非法收敛 25）
   imeSecurityMode: string = 'BASIC';  // 云开输入法安全模式（BASIC|FULL，默认 BASIC）
+  relayUrl: string = '';              // Companion HDC Relay 地址（如 http://127.0.0.1:18765）
+  relayToken: string = '';            // Companion HDC Relay Bearer 密钥（HUKS 密文落盘）
+  relayTokenDecryptFailed: boolean = false;
+  screenBlacklistRaw: string = '';    // 用户自定义敏感应用包名黑名单（逗号分隔）
 }
 
 // Agent 技能配方：skills 表一行（内置 eli5 与用户自建/蒸馏技能共用）

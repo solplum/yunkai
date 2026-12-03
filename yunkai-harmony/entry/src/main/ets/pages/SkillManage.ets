@@ -120,6 +120,12 @@ struct SkillManage {
     await this.refresh();
   }
 
+  private async approvePending(id: number): Promise<void> {
+    await SkillRepo.updateStatus(this.ctx(), id, 'active');
+    this.toast('已通过启用');
+    await this.refresh();
+  }
+
   build() {
     Stack() {
       WallpaperLayer()
@@ -182,6 +188,22 @@ struct SkillManage {
                           .backgroundColor(this.scheme.glassBgStrong)
                           .borderRadius(9)
                       }
+                      if (skill.source === 'distilled') {
+                        Text('蒸馏')
+                          .fontSize(11)
+                          .fontColor(this.scheme.textMid)
+                          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                          .backgroundColor(this.scheme.glassBgStrong)
+                          .borderRadius(9)
+                      }
+                      if (skill.status === 'pending') {
+                        Text('待审核')
+                          .fontSize(11)
+                          .fontColor('#B45309')
+                          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                          .backgroundColor('#FEF3C7')
+                          .borderRadius(9)
+                      }
                     }
                     .width('100%')
                     .alignItems(VerticalAlign.Center)
@@ -192,6 +214,46 @@ struct SkillManage {
                       .maxLines(2)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .width('100%')
+
+                    if (skill.status === 'pending') {
+                      if (skill.targetBundle !== '') {
+                        Text(`目标应用: ${skill.targetBundle}`)
+                          .fontSize(11.5)
+                          .fontColor(this.scheme.accent)
+                          .width('100%')
+                      }
+                      if (skill.content.trim() !== '') {
+                        Text(skill.content.trim())
+                          .fontSize(11.5)
+                          .fontColor(this.scheme.textMid)
+                          .maxLines(5)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .padding(8)
+                          .backgroundColor(this.scheme.glassBgStrong)
+                          .borderRadius(10)
+                          .width('100%')
+                      }
+                      Row({ space: 8 }) {
+                        Button('通过启用')
+                          .fontSize(12)
+                          .height(28)
+                          .padding({ left: 12, right: 12 })
+                          .fontColor('#FFFFFF')
+                          .backgroundColor(this.scheme.accent)
+                          .borderRadius(14)
+                          .onClick(() => { this.approvePending(skill.id); })
+                        Button('丢弃')
+                          .fontSize(12)
+                          .height(28)
+                          .padding({ left: 12, right: 12 })
+                          .fontColor('#FF453A')
+                          .backgroundColor(this.scheme.glassBgStrong)
+                          .borderRadius(14)
+                          .onClick(() => { this.doDelete(skill.id); })
+                      }
+                      .width('100%')
+                      .padding({ top: 4 })
+                    }
                   }
                   .alignItems(HorizontalAlign.Start)
                   .padding(14)
