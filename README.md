@@ -12,9 +12,9 @@
   简体中文 &nbsp;|&nbsp; <a href="README_EN.md">English</a>
 </p>
 
-**云开是一个装在手机里的 AI 助手：它能直接看懂你的屏幕、按你的确认习惯操作应用、记住常用偏好，并把 API 密钥与记忆留在自己手机上。**
+**云开是一个装在手机里的 AI 助手：它能直接看懂你的屏幕、按规则安全操作应用、记住常用偏好，并把密钥、对话记录与记忆保存在自己手机上；模型推理、联网检索等外部请求直连你配置的端点与服务。**
 
-和普通聊天软件不同，云开没有中间代理服务器。文档解析在端侧完成，对话记录与长期记忆保存在设备里；问答所需内容、相关上下文及摘要请求直连你配置的模型端点。
+和普通云端代聊应用不同，云开没有中间代理服务器。文档解析在端侧完成，API 密钥配置、对话记录与长期记忆留在设备本地；实际调用大模型时，API 密钥用于向所配置端点鉴权，问题、相关上下文/摘要及按需提取的文档正文或图片会直接发送至你配置的模型端点。
 
 ---
 
@@ -28,11 +28,11 @@
 
 | 日常场景 | 云开会怎么做 |
 |---|---|
-| 刷着别的应用想顺手提问 | 点开悬浮球呼出半屏对话，不用切出当前页面就能直接读屏问答（Android） |
-| "帮我打开某个设置并改好" | 展示步骤计划卡并按你的确认档位执行，命中规则的步骤先暂停等你确认（Android） |
-| 懒得每次重新交代背景 | 在本地记住你的偏好与常用信息，新对话自动关联，越用越顺手 |
-| 手机里收到长文档看不完 | 丢给它 docx、xlsx、txt 或图片（Android 另支持文字型 PDF），本地解析后直接问答 |
-| 想换种方式学新概念 | 导入自定义"@技能"说明书，或直接用内置的 `@eli5` 互动讲解画布 |
+| 刷着别的应用想顺手提问 | 点开悬浮球呼出半屏对话直接读屏问答（Android）；HarmonyOS 端定位为桌面助手并支持输入法顶栏唤起（`YunkaiInputMethodAbility`） |
+| "帮我打开某个设置并改好" | 提交动作计划并按规则校验执行，按确认档位暂停确认，动作前后自动对比页面变化（HarmonyOS 端通过 Companion HDC 中继闭环执行） |
+| 懒得每次重新交代背景 | 在本地记住你的偏好与常用信息，新对话按需关联，越用越顺手 |
+| 手机里收到长文档看不完 | 在端侧解析 `docx`、`xlsx`、`txt` 或图片（Android 另支持文字型 PDF），再把所需内容发给你配置的模型问答 |
+| 想换种方式学新概念 | 导入自定义 `@技能` 说明书、使用内置 `@eli5` 互动讲解画布，或将成功操作轨迹蒸馏为待审核复用技能 |
 
 ## 界面预览
 
@@ -59,38 +59,40 @@
 
 ## 把手机交给 AI，怎么保证安全
 
-云开按"平时少打扰，遇到风险和异常必停手"设计，把手机操作拆成四道直观护栏：
+云开按"平时少打扰，遇到风险和异常必停手"设计，明确区分本地存储、执行护栏与模型传输边界：
 
-1. **先看懂再动手**：优先读取系统无障碍控件树，遇到没有标签的界面再结合端侧离线识字与视觉定位。每执行一步都会自动对比操作前后的屏幕变化，点空、跨应用弹出意外窗口或遇到防截屏保护页时会立即停下，不拿旧坐标乱点。
-2. **计划卡追踪与三档确认随你选**：涉及点击和输入的任务会弹出步骤计划卡并按你的确认档位执行（命中闸门的步骤才暂停）。默认 **AI 自审**只在风险动作、敏感词、黑名单、遮挡或前台异常时暂停；**事事过问**会在所有文字输入前先问你；**完全访问**跳过确认提示（但遇到系统防截屏、黑名单或异常仍会自动停手）。
-3. **敏感页面急停，卡死绝不盲目重放**：一旦识别到支付、转账、验证码、密码框或敏感输入内容，立即原地急停（**完全访问**除外）；内置常见银行与支付应用默认禁止读屏与截屏（可手动增补）。如果动作中途意外中断或前台应用被切走，状态机与本地操作账本会立即锁住进度，直到你亲眼核实手机页面后才解除限制，绝不把未确认的点击再点第二遍。
-4. **密钥与记忆留在本地**：Android 端通过系统 `AndroidKeyStore` 加密保存你的 API 密钥；忆枢记忆与对话正文在落库前经过检索与隐私过滤，并提供**严格 / 标准 / 自由**三挡管控（严格档拦截并抹除规则匹配的密钥、身份证号与银行卡号；标准档放行密钥仅管控证件号与银行卡号；自由档不做拦截脱敏）。与模型对话、图片问答和摘要生成时，请求直连你自备的模型端点。
+1. **先看懂再动手**：Android 优先读取无障碍控件树，HarmonyOS NEXT 走「控件树（已连接中继时）→ `CoreVisionKit` 离线 OCR 空间归并 → VLM 候选框二次复核」三级感知漏斗。每执行一步都会自动对比操作前后的页面差分（指纹 / 节点哈希 / 亮度网格），点空（`no_effect`）、意外弹窗或遇到系统隐私保护时立即中止旧坐标并重规划或人工接管。
+2. **计划与确认规则随你选**：写操作经 `WritePlanExecutor` 校验后即开始执行（并非整份计划等待预先批准），按你在设置中选择的档位运行：默认 **AI 自审（`SMART`）**在敏感检查命中、模型标记 `confirm:true` 或敏感输入时暂停；**事事过问（`STRICT`）**保留敏感检查并暂停所有文字输入（非输入点击/滑动不逐条强制暂停）；**完全访问（`FULL_AUTO`）**跳过执行期分档确认与部分暂停提示（但独立的读屏黑名单、参数校验、步数上限及防重放锁仍会生效）。
+3. **三态隐私闸门与崩溃不盲目重放**：HarmonyOS 端基于 `AVScreenCapture` 原生 NAPI 回调构建 `VERIFIED_PLAIN` / `KNOWN_SENSITIVE` / `UNKNOWN`（默认 fail-closed）三态隐私闸门，命中 `ENTER_PRIVATE_SCENE` / `CONTENT_HIDE` 立即触发人工接管，绝不把黑屏或隐私页送给模型；云开输入法按 `inputPattern` 与 `editorEpoch` 拒绝密码/OTP 框写入。双端均在动作前将操作写入本地账本，若中途强杀或崩溃，重启后未结算操作自动锁入 `UNKNOWN`，绝不自动重放。
+4. **密钥与记忆留在本地**：Android 通过 `AndroidKeyStore`、HarmonyOS 通过 HUKS（`@kit.UniversalKeystoreKit`）以 256 位 `AES-GCM` 加密保存你的 API 密钥（HarmonyOS 落盘为 `enc:v1:` 并自动迁移旧明文）；忆枢记忆与对话正文受 **严格 / 标准 / 自由** 三挡隐私拦截。同时需明确：与模型对话、图片问答、摘要及检索功能会把相应上下文发往你自备的模型端点或必应/DeepSeek 服务，**本地优先不等于完全离线**。
 
-Android 端在 Android 14+ 设备上还支持通过 Shizuku 或无线 ADB 开启**后台独立屏**并行跑任务不抢前台，并能把符合条件的多步操作经验沉淀为脱敏 `@技能` 草稿（确认启用后即可复用）。
+后台执行隔离方面：Android 14+ 支持 Shizuku / 无线 ADB `VirtualDisplay`；HarmonyOS NEXT 通过 `DisplayCapabilityProbe` 在运行时探测 `const.window.multi_screen_enable`，支持多屏能力时可创建受隐私闸门守护的虚拟屏（靶应用已在主屏前台时拒绝劫持），不支持的零售机型（如已实测的 HUAWEI Pura 70）则诚实降级到第二设备 Companion 执行或提示不可用，绝不假装后台独立屏。
 
 ## 双端能力对比
 
 | 能力 | Android (11+) | HarmonyOS NEXT (API 26) |
 |---|:---:|:---:|
 | 多步智能对话（流式输出、随时取消、必应/DeepSeek 双轨联网） | 支持 | 支持 |
-| 多协议模型接入（OpenAI / Anthropic / Gemini，分角色配模型） | 支持 | OpenAI 兼容 |
-| 看懂屏幕（无障碍读屏 + 离线识字 + 视觉定位 + 动作后核验） | 支持 | 未接入 ¹ |
-| 安全动手操作（计划卡、三档确认、敏感急停、防误重放锁） | 支持 | 未接入 ¹ |
-| 后台独立屏不抢前台（Android 14+，需 Shizuku 或无线 ADB） | 支持 | 不适用 ¹ |
-| 隐私黑名单（内置常见银行与支付应用默认屏蔽，可手动增补） | 支持 | 未接入 ¹ |
-| 悬浮球、半屏闪问面板与快捷设置磁贴 | 支持 | 不适用 ² |
+| 多协议模型接入（OpenAI / Anthropic / Gemini，`MAIN`/`VISION`/`LIGHT`/`LONG`） | 支持 | 支持 |
+| 看懂屏幕（分级读屏 + 离线 OCR + 视觉复核 + 动作后页面差分） | 支持 | 支持 ¹ |
+| 安全动手操作（计划校验、三态隐私闸门、三态回执、`UNKNOWN` 崩溃锁） | 支持 | 支持（需 Companion 中继）¹ |
+| 免剪贴板安全输入（密码/OTP 拒写、防切窗误写保护） | 支持 | 支持（可选 `云开输入法` 扩展）² |
+| 后台隔离屏（不抢前台、主屏占用拒劫持、隐私事件即时回收） | 支持（Android 14+） | 按 `multi_screen` 探测 / Companion 降级 ¹ |
+| 隐私黑名单与原生隐私保护（银联/支付屏蔽、系统隐私页人工接管） | 支持 | 支持（规则黑名单 + `AVScreenCapture` NAPI 闸门） |
+| 悬浮球、半屏闪问面板与快捷设置磁贴 | 支持 | 不适用（改用应用内桌面 + 输入法顶栏）² |
 | 忆枢本地记忆（本地触发摘要、BM25 检索、三挡隐私管控） | 支持 | 支持 |
-| 技能与科普画布（`@技能`、自动路由、轨迹 SOP、HTML 讲解画布） | 支持 | 支持（无轨迹 SOP） |
+| 技能与画布（`@技能`、自动路由、轨迹蒸馏 SOP、HTML 讲解画布） | 支持 | 支持 |
+| 鸿蒙生态能力（实况窗降级通知、`WorkScheduler`、A2A `AgentExtension`） | 不适用 | 骨架接入并已通过单元/注册验收 |
 | 端侧文档解析与问答（图片 / txt / docx / xlsx 零三方依赖） | 支持（含文字型 PDF） | 支持（暂不含 PDF） |
 
-> ¹ 商用版 HarmonyOS NEXT 仅向应用市场上架审核通过的应用开放三方无障碍，且不提供三方截屏 API，因此鸿蒙端仅保留屏幕感知扩展骨架。
-> ² HarmonyOS NEXT 不向普通应用开放全局悬浮球覆盖窗，鸿蒙端定位为打开即用的桌面助手。
+> ¹ 商用零售版 HarmonyOS NEXT 不向普通侧载应用开放三方 `AccessibilityExtensionAbility` 与系统级静默截屏/注入权限，因此鸿蒙端通过「`AVScreenCapture` + `CoreVisionKit` + `Companion HDC Relay`（`hdc rport`）+ `@ohos.UiTest`」双轨四协议实现跨应用感知与执行闭环。
+> ² HarmonyOS NEXT 不向普通应用开放全局悬浮球覆盖窗，鸿蒙端提供可选系统输入法扩展 `YunkaiInputMethodAbility`（键盘顶栏呼出 + `InputClient.insertText` 免剪贴板中文/Emoji/多行输入）。
 
 ## 快速上手
 
-1. 安装或构建应用后，打开 **设置**，填入你的模型地址、API 密钥与模型名称即可开始本地对话。
+1. 安装或构建应用后，打开 **设置**，选择接口协议（自动 / OpenAI / Anthropic / Gemini），填入你的模型地址、API 密钥与按角色分配的模型名称即可开始对话。
 2. Android 端如需看懂并操作屏幕，在 **设置 → 屏幕感知** 打开总开关，并按引导开启系统无障碍服务。
-3. 如需在桌面其他应用上随时提问，保留 **悬浮球** 开启即可。
+3. HarmonyOS 端如需使用免剪贴板中文注入或跨应用执行：可在系统输入法设置中启用 **云开输入法**；跨应用控制需在桌面/伴随端运行 `yunkai-harmony/scripts/hdc_relay.py` 并通过 `hdc rport` 连接。
 
 ### 从源码构建
 
@@ -116,26 +118,27 @@ hvigorw --mode module -p product=default assembleHap
 
 ```mermaid
 flowchart LR
-    UI["UI 交互层\n主对话 / 悬浮球闪问 / 计划卡 / 设置"] --> VM["会话调度\nChatViewModel (Android)\nChat.ets (HarmonyOS)"]
-    VM --> Loop["AgentLoop\n多步工具循环 / 工具结果隔离"]
+    UI["UI 交互层\n主对话 / 设置 / 技能库 / 云开输入法"] --> VM["会话调度\nChatViewModel (Android)\nChat.ets (HarmonyOS)"]
+    VM --> Loop["AgentLoop\n多步工具循环 / 非信任工具隔离"]
     Loop --> Builtin["内置工具\n必应 / DeepSeek 搜索 / 端侧文档解析"]
-    Loop --> Screen["屏幕感知与执行 (Android)\nA11y + 离线 OCR / VirtualDisplay / PostActionVerifier"]
-    Loop --> Guard["安全状态机 (Android)\nWritePlanExecutor / SensitivePaused / OperationJournal"]
+    Loop --> Screen["屏幕感知与执行（双轨四协议）\nA11y 或 AVScreenCapture+OCR / HDC Driver / PageDiff"]
+    Loop --> Guard["安全状态机与持久化\nWritePlanExecutor / PrivacyGate / RDB v4 + TaskOperationRepo"]
+    Loop --> Display["后台隔离容器\nVirtualDisplay 或 Companion 降级"]
     Loop --> Memory["忆枢记忆\nBM25 检索 / 摘要 / PrivacyGate"]
-    Loop --> Skill["技能与画布\n@技能 / 轨迹蒸馏 / 沙箱 WebView"]
-    Loop --> LLM["模型客户端\nLlmClient + ModelAdapter (Android)\nLlmClient OpenAI 兼容 (HarmonyOS)"]
-    Screen --> Store[("本地存储\nRoom + AndroidKeyStore AES-GCM\nRDB + Preferences")]
+    Loop --> Skill["技能与画布\n@技能 / 轨迹蒸馏 SOP / 沙箱 WebView"]
+    Loop --> LLM["多协议模型客户端\nOpenAI / Anthropic / Gemini（MAIN/VISION/LIGHT/LONG）"]
+    Screen --> Store[("本地加密存储\nRoom + AndroidKeyStore AES-GCM\nRDB v4 + Preferences + HUKS AES-GCM")]
     Memory --> Store
 ```
 
-- **屏幕核验与状态机**：写操作由 `propose_plan` 提交进 `WritePlanExecutor`，动作前后由 `PostActionVerifier` 与 `PageDiffEvaluator` 按动作类型核验打开应用、输入或控件/亮度网格差分；`FileOperationJournal` 在手势前通过 `fd.sync` 与原子替换落盘、核验后清除，若中断遗留未结算标记则在重启后锁入 `PlanState.Unknown`。
-- **加密与隐私边界**：Android 端由 `SecretCipher` 通过 `AndroidKeyStore` 管理 256 位 `AES-GCM` 密钥；`PrivacyGate` 在双端采用同一套三挡规则（`strict` 拦截与脱敏 `secret`、`idnum`、Luhn 校验 `bankcard`；`standard` 放行 `secret`；`free` 全放行）。文档解析（`txt` / `docx` / `xlsx` 零三方依赖，Android 文字型 PDF 集成 `PdfBox-Android`）在端侧完成，问答请求将截断文本或压缩图片发往用户配置的模型端点；外部网页、搜索结果及 Android 文本/文档附件经 `UNTRUSTED_TOOL_PREFIX` 标记隔离提示词注入（图片附件与鸿蒙聊天直传附件按用户消息内容发送）。
+- **双轨四协议与状态机**：抽象 `BusinessAction`、`ScreenDriver`、`TextInjector`、`DisplayContainer` 四组核心协议。写操作经 `WritePlanExecutor` 与 `BusinessActionRouter` 生成三态回执（`ACCEPTED` / `LANDED` / `COMPLETED`），动作前后由 `PageDiffVerifier`（页面指纹 / 节点摘要哈希 / `FrameLumaGrid`）校验差分，`TaskOperationRepo` 在执行前落盘并于崩溃/强杀重启后锁定 `UNKNOWN` 拒绝盲目重放；成功轨迹经 `TrajectoryRecorder` → `TrajectoryDistiller` 脱敏生成 `Pending` 技能并由 `DeterministicReplayer` 优先复用。
+- **加密、隐私与请求边界**：Android `SecretCipher` 使用 `AndroidKeyStore`，HarmonyOS `SecretCipher` 使用 HUKS（`@kit.UniversalKeystoreKit`）管理 256 位 `AES-GCM` 密钥并将配置凭证加密为 `enc:v1:`；`PrivacyGate` 在双端执行同一套 `strict` / `standard` / `free` 脱敏矩阵。文档解析在端侧运行后按需发送截断文本/图片至配置模型端点，网页与文档正文统一注入 `UNTRUSTED_TOOL_PREFIX` 非信任隔离提示。
 
 ### 测试与向量
 
-- **单元测试**：Android 端声明 **340** 项 JVM `@Test` 用例；HarmonyOS 端源码声明 **90** 项测试用例（`ohosTest` 89 项含 `Logic.test.ets` 86 项，外加本地单测 1 项）。
+- **单元测试**：Android 端声明 **340** 项 JVM `@Test` 用例；HarmonyOS 端声明 **109** 项测试用例（`ohosTest` **108** 项，含 `Logic.test.ets`、`ThemeMode.test.ets`、`PhaseH1.test.ets`、`PhaseH2.test.ets`、`PhaseH3.test.ets`、`PhaseH4.test.ets`、`Ability.test.ets`，已在真机 HUAWEI Pura 70 与 DevEco 模拟器全量实测通过 `108/108`；另含本地单测 `1` 项）。
 - **双端测试向量**：Android 与 HarmonyOS 共享的 `bm25_cases.json`、`migrate_cases.json`、`privacy_cases.json` 测试向量文件逐字节一致，双端基于同一组用例校验检索与隐私拦截行为。
-- **端到端验收**：支持基于模拟器与真机的 UI 全链路验收，覆盖读屏、`FLAG_SECURE` 人工接管、`OperationJournal` 崩溃恢复及多模型协议联调。
+- **端到端验收**：支持基于模拟器与真机的全链路脚本验收（`yunkai-harmony/.agents/skills/verify/scripts/harmony_verify.py`），覆盖 HUKS 密文落盘、离线 OCR、隐私闸门、Companion HDC Relay 多屏探测、输入法注册表及生态扩展声明。
 
 </details>
 
