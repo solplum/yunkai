@@ -31,20 +31,20 @@ export default class EntryAbility extends UIAbility {
   }
 
   private async migrateLegacyMemory(): Promise<void> {
-    const legacyPath = this.context.filesDir + '/agent_memory.json';
-    const bakPath = legacyPath + '.bak';
-    if (!fs.accessSync(legacyPath) || fs.accessSync(bakPath)) {
+    const legacyPath: string = this.context.filesDir + '/agent_memory.json';
+    const bakPath: string = legacyPath + '.bak';
+    if (!(await fs.access(legacyPath)) || await fs.access(bakPath)) {
       return;
     }
-    const stat = fs.statSync(legacyPath);
-    const file = fs.openSync(legacyPath, fs.OpenMode.READ_ONLY);
-    let text = '';
+    const stat: fs.Stat = await fs.stat(legacyPath);
+    const file: fs.File = await fs.open(legacyPath, fs.OpenMode.READ_ONLY);
+    let text: string = '';
     try {
-      const buf = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buf, { offset: 0, length: stat.size });
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      await fs.read(file.fd, buf);
       text = new util.TextDecoder('utf-8').decodeToString(new Uint8Array(buf));
     } finally {
-      fs.closeSync(file);
+      await fs.close(file);
     }
     const store = await MemoryStore.create(this.context);
     const rows: LegacyRow[] = Migrator.migrate(text);
@@ -53,7 +53,7 @@ export default class EntryAbility extends UIAbility {
     if (!(await store.hasLegacyRows())) {
       await store.migrationWrite(rows);
     }
-    fs.renameSync(legacyPath, bakPath);
+    await fs.rename(legacyPath, bakPath);
     hilog.info(DOMAIN, 'testTag', 'legacy memory migrated');
   }
 
