@@ -43,6 +43,7 @@ export class ConfigStore {
       c.memoryGear = (await p.get('memoryGear', 'strict')) as string;
       c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
       c.imeSecurityMode = ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+      c.hdcDirectEndpoint = (await p.get('hdcDirectEndpoint', '')) as string;
       c.relayUrl = (await p.get('relayUrl', '')) as string;
       const rawRelayToken = (await p.get('relayToken', '')) as string;
       const relayDecoded = await decodeStoredSecret(rawRelayToken, cipher);
@@ -104,6 +105,7 @@ export class ConfigStore {
       }
       await p.put('memoryGear', cfg.memoryGear);
       await p.put('maxSteps', ConfigStore.sanitizeMaxSteps(cfg.maxSteps));
+      await p.put('hdcDirectEndpoint', cfg.hdcDirectEndpoint);
       await p.put('relayUrl', cfg.relayUrl);
       if (!(cfg.relayToken === '' && cfg.relayTokenDecryptFailed)) {
         await p.put('relayToken', encRelayToken);

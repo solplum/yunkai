@@ -161,12 +161,22 @@ export class UiTestScreenDriver implements ScreenDriver {
       const a = el.attributes;
       if (a !== undefined) {
         const attrBundle = typeof a.bundleName === 'string' ? a.bundleName.trim() : '';
+        const cls = typeof a.type === 'string' ? a.type : '';
+        const rect = parseBoundsString(a.bounds);
+        // Retail HarmonyOS embeds the system status bar WindowScene (com.ohos.sceneboard) beside the app root.
+        const isSystemStatusBar = attrBundle === 'com.ohos.sceneboard' &&
+          cls === 'WindowScene' &&
+          rect.top === 0 &&
+          rect.bottom > 0 &&
+          rect.bottom <= 200;
+        if (isSystemStatusBar) {
+          return;
+        }
         if (resolvedBundle === '' && attrBundle !== '') {
           resolvedBundle = attrBundle;
         } else if (resolvedBundle !== '' && attrBundle !== '' && attrBundle !== resolvedBundle) {
           throw new Error(`layout_bundle_mismatch:${resolvedBundle}!=${attrBundle}`);
         }
-        const cls = typeof a.type === 'string' ? a.type : '';
         const textOnly = typeof a.text === 'string' ? a.text : '';
         const hintOnly = typeof a.hint === 'string' ? a.hint : '';
         let textVal = textOnly;
@@ -175,7 +185,6 @@ export class UiTestScreenDriver implements ScreenDriver {
         } else if (textOnly === '') {
           textVal = hintOnly;
         }
-        const rect = parseBoundsString(a.bounds);
         const cx = Math.round((rect.left + rect.right) / 2);
         const cy = Math.round((rect.top + rect.bottom) / 2);
         const clickable = parseBoolAttr(a.clickable);

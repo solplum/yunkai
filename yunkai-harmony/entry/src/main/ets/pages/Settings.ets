@@ -17,6 +17,7 @@ import { SKIN_AURORA, SKIN_CLEAR } from '../theme/Schemes';
 import { ModelConfigCard, ModelSelectOption } from './components/ModelConfigCard';
 import { ScreenAndImeCard } from './components/ScreenAndImeCard';
 import { ImeBridge } from '../ime/ImeBridge';
+import { NativeHdcDirectTransport } from '../service/hdc/NativeHdcDirectTransport';
 
 const APP_NAME: string = '云开';
 
@@ -58,6 +59,9 @@ struct Settings {
   @State memoryGear: string = 'strict';
   @State maxSteps: number = 25;
   @State imeSecurityMode: string = 'BASIC';
+  @State hdcDirectEndpoint: string = '';
+  @State directProbeStatus: string = '';
+  @State directProbing: boolean = false;
   @State relayUrl: string = '';
   @State relayToken: string = '';
   @State screenBlacklistRaw: string = '';
@@ -165,6 +169,7 @@ struct Settings {
     this.searchApiKey = cfg.searchApiKey;
     this.memoryGear = cfg.memoryGear;
     this.maxSteps = cfg.maxSteps;
+    this.hdcDirectEndpoint = cfg.hdcDirectEndpoint;
     this.relayUrl = cfg.relayUrl;
     this.relayToken = cfg.relayToken;
     this.screenBlacklistRaw = cfg.screenBlacklistRaw;
@@ -193,6 +198,35 @@ struct Settings {
     this.toast(`已核销解锁 ${cleared} 条挂起写状态`);
   }
 
+  private async probeDirectHdc(): Promise<void> {
+    if (this.directProbing) {
+      return;
+    }
+    const parsed = NativeHdcDirectTransport.parseEndpoint(this.hdcDirectEndpoint);
+    if (parsed === null) {
+      this.directProbeStatus = '端点无效，仅支持本机端口（1-65535）或 127.0.0.1:端口';
+      return;
+    }
+    this.directProbing = true;
+    this.directProbeStatus = '正在连接无线调试（首次请在系统弹窗点始终信任）…';
+    const transport = new NativeHdcDirectTransport(parsed.host, parsed.port, 15000, this.ctx(), 25000, false);
+    try {
+      const resp = await transport.execAction({ action: 'probe', displayId: 0 });
+      if (resp.ok) {
+        this.directProbeStatus = `直连就绪 (${resp.detail})`;
+      } else if (resp.detail.includes('hdc_auth_pending')) {
+        this.directProbeStatus = '等待系统授权：请在弹窗点击「始终信任」后再次点击「测试直连」';
+      } else {
+        this.directProbeStatus = `直连失败: ${resp.detail}`;
+      }
+    } catch (e) {
+      this.directProbeStatus = `直连异常: ${(e as Error).message}`;
+    } finally {
+      await transport.close();
+      this.directProbing = false;
+    }
+  }
+
   private collect(): AppConfig {
     const c = new AppConfig();
     c.baseUrl = this.baseUrl.trim();
@@ -206,6 +240,7 @@ struct Settings {
     c.searchProvider = this.searchProvider;
     c.searchApiKey = this.searchApiKey.trim();
     c.imeSecurityMode = this.imeSecurityMode;
+    c.hdcDirectEndpoint = this.hdcDirectEndpoint.trim();
     c.relayUrl = this.relayUrl.trim();
     c.relayToken = this.relayToken.trim();
     c.screenBlacklistRaw = this.screenBlacklistRaw.trim();
@@ -247,6 +282,7 @@ struct Settings {
     cfg.searchProvider = this.searchProvider;
     cfg.searchApiKey = this.searchApiKey.trim();
     cfg.searchKeyDecryptFailed = this.searchKeyDecryptFailed && cfg.searchApiKey === '';
+    cfg.hdcDirectEndpoint = this.hdcDirectEndpoint.trim();
     cfg.relayUrl = this.relayUrl.trim();
     cfg.relayToken = this.relayToken.trim();
     cfg.relayTokenDecryptFailed = this.relayTokenDecryptFailed && cfg.relayToken === '';
@@ -589,11 +625,15 @@ struct Settings {
         ScreenAndImeCard({
           scheme: this.scheme,
           imeSecurityMode: $imeSecurityMode,
+          hdcDirectEndpoint: $hdcDirectEndpoint,
+          directProbeStatus: this.directProbeStatus,
+          directProbing: this.directProbing,
           relayUrl: $relayUrl,
           relayToken: $relayToken,
           screenBlacklistRaw: $screenBlacklistRaw,
           unknownLockCount: this.unknownLockCount,
           onSelectMode: (m: string) => { this.pickImeMode(m); },
+          onProbeDirect: () => { this.probeDirectHdc(); },
           onAutoSave: () => { this.autoSave(); },
           onResolveUnknownLocks: () => { this.resolveUnknownLocks(); }
         })

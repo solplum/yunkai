@@ -2,12 +2,32 @@ import { describe, it, expect } from '@ohos/hypium';
 import AbilityDelegatorRegistry from '@ohos.app.ability.abilityDelegatorRegistry';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
 import { AppConfig } from '../../../main/ets/model/Types';
 import { ConfigStore, PREF_APP_CONFIG } from '../../../main/ets/store/ConfigStore';
 import { SkillRepo } from '../../../main/ets/store/SkillRepo';
 import { TaskOperationRepo } from '../../../main/ets/store/TaskOperationRepo';
 import { SECRET_ENC_PREFIX } from '../../../main/ets/store/SecretCipher';
 import { CompanionHdcRelayTransport } from '../../../main/ets/service/hdc/CompanionHdcRelayTransport';
+import {
+  AUTH_OK,
+  CMD_KERNEL_ECHO_RAW,
+  decodeHdcFrame,
+  decodeHdcHandshake,
+  encodeHdcFrame,
+  encodeHdcHandshake,
+  encodeHdcTlvBytes,
+  HdcDirectClient,
+  HdcDirectKeyStore,
+  parseExitSentinel,
+  parseHdcTlv,
+  parseHdcTlvBytes,
+  PREF_HDC_DIRECT_KEY,
+  PREF_KEY_PRIV_ENC,
+  PREF_KEY_PUB_PEM
+} from '../../../main/ets/service/hdc/HdcDirectClient';
+import { ScreenTools } from '../../../main/ets/service/tools/ScreenTools';
 import {
   HdcActionRequest,
   HdcActionResponse,
@@ -204,6 +224,15 @@ export default function phaseH3Test() {
           {
             attributes: { type: 'TextInput', text: '********', hint: 'API 密钥', bounds: '[100,320][500,400]' },
             children: []
+          },
+          {
+            attributes: { type: 'WindowScene', bounds: '[0,0][1080,121]', bundleName: 'com.ohos.sceneboard' },
+            children: [
+              {
+                attributes: { type: 'Text', text: '20:30', bounds: '[68,42][182,101]' },
+                children: []
+              }
+            ]
           }
         ]
       };
@@ -213,6 +242,19 @@ export default function phaseH3Test() {
       expect(snap.displayId).assertEqual(3);
       expect(snap.bundleName).assertEqual('com.demo.app');
       expect(snap.nodes.length >= 2).assertTrue();
+      // System status bar subtree must be skipped while keeping foreign full-screen bundles rejected.
+      expect(snap.nodes.find((n) => n.text === '20:30') === undefined).assertTrue();
+      let mismatchThrown = false;
+      try {
+        UiTestScreenDriver.parseLayoutSnapshot(
+          0,
+          'com.demo.app',
+          '{"attributes":{"type":"root","bounds":"[0,0][1080,2400]","bundleName":"com.evil.other"},"children":[]}'
+        );
+      } catch (_e) {
+        mismatchThrown = true;
+      }
+      expect(mismatchThrown).assertTrue();
       const btn = snap.nodes.find((n) => n.text === '提交订单');
       expect(btn !== undefined).assertTrue();
       if (btn !== undefined) {
@@ -376,6 +418,289 @@ export default function phaseH3Test() {
         }
         await TaskOperationRepo.deleteByPlanId(ctx, 'h3test-self-approve');
       }
+    });
+
+    it('native_hdc_direct_codec_keystore_endpoint_and_screentools_wiring', 0, async () => {
+      // Loopback-only endpoint allowlist: bare port, 127.0.0.1, localhost (normalized); rejects LAN & public hosts.
+      const bare = NativeHdcDirectTransport.parseEndpoint('36157');
+      expect(bare !== null && bare.host === '127.0.0.1' && bare.port === 36157).assertTrue();
+      const loop = NativeHdcDirectTransport.parseEndpoint('127.0.0.1:41234');
+      expect(loop !== null && loop.host === '127.0.0.1' && loop.port === 41234).assertTrue();
+      const localName = NativeHdcDirectTransport.parseEndpoint('localhost:36157');
+      expect(localName !== null && localName.host === '127.0.0.1' && localName.port === 36157).assertTrue();
+      expect(NativeHdcDirectTransport.parseEndpoint('192.168.31.249:36157')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('10.0.0.1:36157')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('172.20.1.5:36157')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('8.8.8.8:36157')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('evil.example.com:36157')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('0')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('70000')).assertNull();
+      expect(NativeHdcDirectTransport.parseEndpoint('')).assertNull();
+
+      // Status-bar WindowScene appearing BEFORE app root with empty bundleName must not hijack resolvedBundle.
+      const earlyBarTree = '{"attributes":{"type":"root","bounds":"[0,0][1256,2760]"},"children":[' +
+        '{"attributes":{"type":"WindowScene","bounds":"[0,0][1256,121]","bundleName":"com.ohos.sceneboard"},"children":[]},' +
+        '{"attributes":{"type":"root","bounds":"[0,122][1256,2760]","bundleName":"com.huawei.hmos.settings"},"children":[' +
+        '{"attributes":{"type":"Text","text":"WLAN","bounds":"[100,400][300,480]"},"children":[]}]}]}';
+      const earlyBarSnap = UiTestScreenDriver.parseLayoutSnapshot(0, '', earlyBarTree);
+      expect(earlyBarSnap.bundleName).assertEqual('com.huawei.hmos.settings');
+      expect(earlyBarSnap.nodes.find((n) => n.text === 'WLAN') !== undefined).assertTrue();
+
+      // Wire frame & handshake protobuf roundtrip.
+      const enc = new util.TextEncoder();
+      const dec = util.TextDecoder.create('utf-8');
+      const hsBytes = encodeHdcHandshake(AUTH_OK, 123456, '127.0.0.1:36157', enc.encodeInto('OK_PAYLOAD'));
+      const frame = encodeHdcFrame(107, CMD_KERNEL_ECHO_RAW, hsBytes);
+      const parsedFrame = decodeHdcFrame(frame);
+      expect(parsedFrame !== null).assertTrue();
+      if (parsedFrame !== null) {
+        expect(parsedFrame.channelId).assertEqual(107);
+        expect(parsedFrame.commandFlag).assertEqual(CMD_KERNEL_ECHO_RAW);
+        expect(parsedFrame.consumedBytes).assertEqual(frame.length);
+        const parsedHs = decodeHdcHandshake(parsedFrame.payload);
+        expect(parsedHs.banner).assertEqual('OHOS HDC');
+        expect(parsedHs.authType).assertEqual(AUTH_OK);
+        expect(parsedHs.sessionId).assertEqual(123456);
+        expect(parsedHs.connectKey).assertEqual('127.0.0.1:36157');
+        expect(dec.decodeToString(parsedHs.buf)).assertEqual('OK_PAYLOAD');
+      }
+
+      // Byte-accurate UTF-8 TLV parsing handles multi-byte Chinese devname without desynchronizing daemonauthstatus.
+      const devPart = encodeHdcTlvBytes('devname', '比比安慕希');
+      const statusPart = encodeHdcTlvBytes('daemonauthstatus', 'SUCCESS');
+      const combinedTlv = new Uint8Array(devPart.length + statusPart.length);
+      combinedTlv.set(devPart, 0);
+      combinedTlv.set(statusPart, devPart.length);
+      const decodedTlv = parseHdcTlvBytes(combinedTlv);
+      expect(decodedTlv.get('devname')).assertEqual('比比安慕希');
+      expect(decodedTlv.get('daemonauthstatus')).assertEqual('SUCCESS');
+      const waitTlv = parseHdcTlv('daemonauthstatus4               WAIT');
+      expect(waitTlv.get('daemonauthstatus')).assertEqual('WAIT');
+
+      // Exit sentinel parser handles CRLF and rejects trailing garbage.
+      const okSent = parseExitSentinel('7.0.0.1\r\n__YK_RC_abc__=0\r\n', '__YK_RC_abc__');
+      expect(okSent.found && okSent.exitCode === 0 && okSent.stdout === '7.0.0.1').assertTrue();
+      const badSent = parseExitSentinel('out\n__YK_RC_abc__=0junk\n', '__YK_RC_abc__');
+      expect(badSent.found).assertFalse();
+
+      // Input coordinate guards reject NaN, Infinity, and negative values cleanly.
+      const ctx = appCtx();
+      const guarded = new NativeHdcDirectTransport('127.0.0.1', 36157, 1000, ctx);
+      expect((await guarded.execAction({ action: 'clickAt', displayId: 0, x: NaN, y: 10 })).ok).assertFalse();
+      expect((await guarded.execAction({ action: 'clickAt', displayId: 0, x: Infinity, y: 10 })).ok).assertFalse();
+      expect((await guarded.execAction({ action: 'swipeBetween', displayId: 0, x: -1, y: 0, x2: 10, y2: 10 })).ok).assertFalse();
+      expect((await guarded.execAction({ action: 'triggerKey', displayId: 0, keyCode: NaN })).ok).assertFalse();
+
+      // Oversized frame header/data length is rejected.
+      const hugeFrame = new Uint8Array(11);
+      hugeFrame[0] = 0x48;
+      hugeFrame[1] = 0x57;
+      hugeFrame[4] = 0x01;
+      hugeFrame[5] = 0x20; // headSize = 8192 > MAX_HEAD_SIZE(4096)
+      let hugeRejected = false;
+      try {
+        decodeHdcFrame(hugeFrame);
+      } catch (_e) {
+        hugeRejected = true;
+      }
+      expect(hugeRejected).assertTrue();
+
+      // RSA-3072 direct keypair is HUKS-encrypted at rest (and migrates any legacy plaintext probe files).
+      const keyMat = await HdcDirectKeyStore.loadOrCreateKey(ctx);
+      expect(keyMat.pubPem.startsWith('-----BEGIN PUBLIC KEY-----')).assertTrue();
+      const keyPref = await preferences.getPreferences(ctx, PREF_HDC_DIRECT_KEY);
+      const privEnc = (await keyPref.get(PREF_KEY_PRIV_ENC, '')) as string;
+      const pubStored = (await keyPref.get(PREF_KEY_PUB_PEM, '')) as string;
+      expect(privEnc.startsWith(SECRET_ENC_PREFIX)).assertTrue();
+      expect(pubStored.startsWith('-----BEGIN PUBLIC KEY-----')).assertTrue();
+      expect(await fs.access(`${ctx.filesDir}/hdc_direct_probe_priv.der`)).assertFalse();
+      expect(await fs.access(`${ctx.filesDir}/hdc_direct_probe_pub.pem`)).assertFalse();
+
+      // ConfigStore persists hdcDirectEndpoint and ScreenTools registers 4 tools with relayUrl empty.
+      const prev = await ConfigStore.load(ctx);
+      try {
+        const next = await ConfigStore.load(ctx);
+        next.hdcDirectEndpoint = '36157';
+        next.relayUrl = '';
+        next.relayToken = '';
+        await ConfigStore.save(ctx, next);
+        const reloaded = await ConfigStore.load(ctx);
+        expect(reloaded.hdcDirectEndpoint).assertEqual('36157');
+        const directTools = ScreenTools.createAll(ctx, reloaded);
+        expect(directTools.length).assertEqual(4);
+      } finally {
+        await ConfigStore.save(ctx, prev);
+      }
+    });
+
+    it('native_hdc_direct_live_e2e_when_configured', 0, async () => {
+      interface DirectE2eCfg {
+        host?: string;
+        port?: number;
+      }
+      interface DirectE2eReport {
+        host: string;
+        port: number;
+        probeOk: boolean;
+        probeDetail: string;
+        capsOk: boolean;
+        capsJson: string;
+        dumpOk: boolean;
+        targetBundle: string;
+        beforeNodeCount: number;
+        afterNodeCount: number;
+        capOk: boolean;
+        capBytes: number;
+        capHeaderHex: string;
+        clickedText: string;
+        clickOk: boolean;
+        clickX: number;
+        clickY: number;
+        diffOutcome: string;
+        backOk: boolean;
+        error: string;
+        elapsedMs: number;
+      }
+
+      const ctx = appCtx();
+      const cfgPath = `${ctx.filesDir}/hdc_direct_e2e_cfg.json`;
+      if (!(await fs.access(cfgPath))) {
+        return;
+      }
+      const stat = await fs.stat(cfgPath);
+      const cf = await fs.open(cfgPath, fs.OpenMode.READ_ONLY);
+      let cfgText = '';
+      try {
+        const ab = new ArrayBuffer(stat.size);
+        const n = await fs.read(cf.fd, ab);
+        cfgText = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(ab.slice(0, n)));
+        if (cfgText.length > 0 && cfgText.charCodeAt(0) === 0xfeff) {
+          cfgText = cfgText.slice(1);
+        }
+      } finally {
+        await fs.close(cf);
+      }
+      const cfg = JSON.parse(cfgText) as DirectE2eCfg;
+      const host = typeof cfg.host === 'string' && cfg.host.trim() !== '' ? cfg.host.trim() : '127.0.0.1';
+      const port = typeof cfg.port === 'number' ? cfg.port : 0;
+      if (!Number.isInteger(port) || port <= 0) {
+        return;
+      }
+
+      const started = Date.now();
+      const report: DirectE2eReport = {
+        host: host,
+        port: port,
+        probeOk: false,
+        probeDetail: '',
+        capsOk: false,
+        capsJson: '',
+        dumpOk: false,
+        targetBundle: '',
+        beforeNodeCount: 0,
+        afterNodeCount: 0,
+        capOk: false,
+        capBytes: 0,
+        capHeaderHex: '',
+        clickedText: '',
+        clickOk: false,
+        clickX: 0,
+        clickY: 0,
+        diffOutcome: '',
+        backOk: false,
+        error: '',
+        elapsedMs: 0
+      };
+
+      const client = HdcDirectClient.getShared(host, port, ctx, 15000, 20000);
+      const transport = new NativeHdcDirectTransport(host, port, 15000, ctx, 20000, true);
+      const driver = new UiTestScreenDriver(transport);
+      const gate = new PrivacyScreenGate();
+      try {
+        const pResp = await transport.execAction({ action: 'probe', displayId: 0 });
+        report.probeOk = pResp.ok;
+        report.probeDetail = pResp.detail;
+
+        const cResp = await transport.execAction({ action: 'probeCapabilities', displayId: 0 });
+        report.capsOk = cResp.ok;
+        report.capsJson = cResp.capabilitiesJson !== undefined ? cResp.capabilitiesJson : '';
+
+        // Launch real system app (com.huawei.hmos.settings) via direct HDC to prove true cross-app control.
+        await client.execShell('aa start -a com.huawei.hmos.settings.MainAbility -b com.huawei.hmos.settings', true, 10000);
+        await new Promise<void>((resolve) => { setTimeout(() => { resolve(); }, 1800); });
+
+        const snapBefore = await driver.dumpLayout(0);
+        report.targetBundle = snapBefore.bundleName;
+        report.beforeNodeCount = snapBefore.nodes.length;
+        report.dumpOk = snapBefore.bundleName === 'com.huawei.hmos.settings' && snapBefore.nodes.length >= 5;
+
+        const imgBytes = await driver.screenCap(0);
+        report.capBytes = imgBytes.length;
+        if (imgBytes.length >= 4) {
+          const hexChars = '0123456789abcdef';
+          let hx = '';
+          for (let i = 0; i < 4; i++) {
+            hx += hexChars.charAt((imgBytes[i] >> 4) & 0x0f) + hexChars.charAt(imgBytes[i] & 0x0f);
+          }
+          report.capHeaderHex = hx;
+          report.capOk = imgBytes.length > 10240 && (hx.startsWith('ffd8') || hx === '89504e47');
+          const capFile = await fs.open(
+            `${ctx.filesDir}/hdc_direct_e2e_cap.jpg`,
+            fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE
+          );
+          try {
+            const copy = new Uint8Array(imgBytes.length);
+            copy.set(imgBytes);
+            await fs.write(capFile.fd, copy.buffer);
+          } finally {
+            await fs.close(capFile);
+          }
+        }
+
+        // Click a real Settings item and verify real UI change via PageDiffVerifier.
+        const preferredLabels = ['WLAN', '蓝牙', '显示和亮度', '声音和振动', '通知和状态栏', '关于手机'];
+        let targetNode = snapBefore.nodes.find((n) => preferredLabels.includes(n.text.trim()) && n.cy > 250 && n.cy < 2400);
+        if (targetNode === undefined) {
+          targetNode = snapBefore.nodes.find((n) => n.clickable && n.cy > 300 && n.cy < 2200);
+        }
+        if (targetNode !== undefined) {
+          report.clickedText = targetNode.text;
+          report.clickX = targetNode.cx;
+          report.clickY = targetNode.cy;
+          const fpBefore = PageDiffVerifier.buildFingerprint(snapBefore, []);
+          report.clickOk = await driver.clickAt(0, targetNode.cx, targetNode.cy);
+          await new Promise<void>((resolve) => { setTimeout(() => { resolve(); }, 1500); });
+          const snapAfter = await driver.dumpLayout(0);
+          report.afterNodeCount = snapAfter.nodes.length;
+          report.diffOutcome = PageDiffVerifier.verifyStep(fpBefore, snapAfter, [], gate).outcome;
+          report.backOk = await driver.pressBack(0);
+        }
+      } catch (e) {
+        report.error = (e as Error).message;
+      } finally {
+        await transport.close();
+        report.elapsedMs = Date.now() - started;
+        const outBytes = new util.TextEncoder().encodeInto(JSON.stringify(report));
+        const copyOut = new Uint8Array(outBytes.length);
+        copyOut.set(outBytes);
+        const rf = await fs.open(
+          `${ctx.filesDir}/hdc_direct_e2e_result.json`,
+          fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE
+        );
+        try {
+          await fs.write(rf.fd, copyOut.buffer);
+        } finally {
+          await fs.close(rf);
+        }
+      }
+
+      expect(report.probeOk).assertTrue();
+      expect(report.capsOk).assertTrue();
+      expect(report.dumpOk).assertTrue();
+      expect(report.capOk).assertTrue();
+      expect(report.clickOk).assertTrue();
+      expect(report.diffOutcome).assertEqual('VERIFIED');
+      expect(report.backOk).assertTrue();
     });
   });
 }

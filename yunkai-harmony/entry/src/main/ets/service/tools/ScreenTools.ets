@@ -5,6 +5,7 @@ import { ImeTextInjector } from '../../ime/ImeTextInjector';
 import { LlmClient } from '../LlmClient';
 import { CompanionHdcRelayTransport } from '../hdc/CompanionHdcRelayTransport';
 import { HdcTransport, sanitizeRelayError } from '../hdc/HdcTransport';
+import { NativeHdcDirectTransport } from '../hdc/NativeHdcDirectTransport';
 import { DisplayContainerRouter } from '../display/DisplayContainerRouter';
 import { DisplayCapability, ScreenDriver, ScreenDriverNode } from '../protocol/Protocols';
 import { AvScreenCaptureService } from '../screen/AvScreenCaptureService';
@@ -93,18 +94,29 @@ export class ScreenTools {
     overridePrimaryTransport?: HdcTransport | null,
     overrideCompanionTransport?: HdcTransport | null
   ): AgentTool[] {
+    let autoPrimary: HdcTransport | null = null;
     if (overrideDriver === undefined && overridePrimaryTransport === undefined) {
-      if (cfg.relayUrl.trim() === '' || cfg.relayTokenDecryptFailed) {
-        return [];
+      const directRaw = cfg.hdcDirectEndpoint.trim();
+      if (directRaw !== '') {
+        const parsedDirect = NativeHdcDirectTransport.parseEndpoint(directRaw);
+        if (parsedDirect !== null) {
+          autoPrimary = new NativeHdcDirectTransport(parsedDirect.host, parsedDirect.port, 15000, ctx);
+        }
       }
-      if (!CompanionHdcRelayTransport.isTransportAllowed(cfg.relayUrl, cfg.relayToken)) {
-        return [];
+      if (autoPrimary === null) {
+        if (cfg.relayUrl.trim() === '' || cfg.relayTokenDecryptFailed) {
+          return [];
+        }
+        if (!CompanionHdcRelayTransport.isTransportAllowed(cfg.relayUrl, cfg.relayToken)) {
+          return [];
+        }
+        autoPrimary = new CompanionHdcRelayTransport(cfg.relayUrl, cfg.relayToken);
       }
     }
 
     const primaryTransport: HdcTransport | null = overridePrimaryTransport !== undefined
       ? overridePrimaryTransport
-      : (overrideDriver === undefined ? new CompanionHdcRelayTransport(cfg.relayUrl, cfg.relayToken) : null);
+      : (overrideDriver === undefined ? autoPrimary : null);
     if (overrideDriver === undefined && primaryTransport === null) {
       return [];
     }
