@@ -71,7 +71,6 @@ data class PlanPickerOption(
     val swatchText: Color,
 )
 
-// Radial ink-fill switch with spring thumb & Role.Switch semantics
 @Composable
 fun InkSwitch(
     checked: Boolean,
@@ -151,7 +150,6 @@ fun InkSwitch(
     }
 }
 
-// Shared spring-sliding leaf segmented control (prevents narrow-screen radio-row clipping)
 @Composable
 fun LeafTabs(
     options: List<LeafTabOption>,
@@ -218,7 +216,6 @@ fun LeafTabs(
     }
 }
 
-// 2-column architectural theme wireframe picker with shared spring-sliding ring (first row) / active border
 @Composable
 fun PlanPicker(
     options: List<PlanPickerOption>,

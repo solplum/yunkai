@@ -4,6 +4,7 @@ import com.zhuolin.yunkai.service.tools.ThemeStoreAdapter
 import com.zhuolin.yunkai.service.tools.createThemeTools
 import com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
 import com.zhuolin.yunkai.ui.theme.MAX_CUSTOM_THEMES
+import com.zhuolin.yunkai.ui.theme.MAX_THEME_JSON_BYTES
 import com.zhuolin.yunkai.ui.theme.ThemeSpec
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -23,7 +24,10 @@ private class FakeThemeStore : ThemeStoreAdapter {
     override suspend fun getActiveThemeId(): String = activeId
     override suspend fun setActiveThemeId(id: String) { activeId = id }
     override suspend fun getCustomThemes(): List<ThemeSpec> = themes
-    override suspend fun setCustomThemes(themes: List<ThemeSpec>) { this.themes = themes }
+    override suspend fun updateCustomThemes(transform: (List<ThemeSpec>) -> List<ThemeSpec>): List<ThemeSpec> {
+        themes = transform(themes)
+        return themes
+    }
 }
 
 class ThemeToolsContractTest {
@@ -89,7 +93,12 @@ class ThemeToolsContractTest {
         for ((name, badArgs) in listOf(
             "save_theme" to "{bad-json",
             "save_theme" to """{"id":"default","label":"Bad"}""",
+            "save_theme" to """{"id":"good-id","label":"高级黑"}""",
+            "save_theme" to """{"theme_json":"{not-valid-json"}""",
+            "save_theme" to """{"id":"huge","label":"${"x".repeat(MAX_THEME_JSON_BYTES)}"}""",
+            "apply_theme" to """{"id":""}""",
             "apply_theme" to """{"id":"missing-id"}""",
+            "delete_theme" to """{"id":""}""",
             "delete_theme" to """{"id":"default"}""",
             "delete_theme" to """{"id":"missing-id"}""",
         )) {

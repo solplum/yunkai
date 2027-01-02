@@ -3,7 +3,6 @@ package com.zhuolin.yunkai.service.screen
 // 拖底缘光带（2026-10-07 设计定案：全宽柔光带，拖底消失的位置暗示）：
 // 拖拽即亮（基础亮度，教学性：第一次拖就看得见底部有出口）、球越近底缘越亮（确认性）、
 // 松手随雾化慢收/收手快收。只在拖拽期间存在的瞬态 overlay，不碰「不画常驻目标物」口径。
-// 冷灰蓝渐变（#8FA3C8）：深色壁纸上读作柔光、浅色 app 背景上读作雾面，两栖可见。
 // 按需加窗模式同 ClickIndicator：FLAG_NOT_TOUCHABLE 不挡触控；FloatingBall.remove() 兜底清理。
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -86,7 +85,6 @@ object BottomGlow {
         v.alpha = BASE + (PEAK - BASE) * t * t
     }
 
-    /** 手势收场：dismiss=true 随雾化 320ms 慢收，否则 150ms 快收；reducedMotion 直接移除。 */
     fun release(dismiss: Boolean, reducedMotion: Boolean = false) {
         val v = view ?: return
         fadeAnim?.cancel()

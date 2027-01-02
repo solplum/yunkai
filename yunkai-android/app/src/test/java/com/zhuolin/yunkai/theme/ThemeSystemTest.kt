@@ -14,13 +14,13 @@ import com.zhuolin.yunkai.store.SkillSource
 import com.zhuolin.yunkai.ui.theme.BG_LAYER_AMBIENT_GLOW
 import com.zhuolin.yunkai.ui.theme.BG_LAYER_SOLID
 import com.zhuolin.yunkai.ui.theme.BG_LAYER_SUBTLE_GRADIENT
-import com.zhuolin.yunkai.ui.theme.BackgroundLayer
 import com.zhuolin.yunkai.ui.theme.DarkGlass
 import com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
 import com.zhuolin.yunkai.ui.theme.LightGlass
 import com.zhuolin.yunkai.ui.theme.MAX_CUSTOM_THEMES
 import com.zhuolin.yunkai.ui.theme.MAX_GLOW_OPACITY
 import com.zhuolin.yunkai.ui.theme.MAX_GRADIENT_OPACITY
+import com.zhuolin.yunkai.ui.theme.MAX_THEME_JSON_BYTES
 import com.zhuolin.yunkai.ui.theme.ThemeSeeds
 import com.zhuolin.yunkai.ui.theme.ThemeSpec
 import com.zhuolin.yunkai.ui.theme.contrastRatio
@@ -122,10 +122,29 @@ class ThemeSystemTest {
 
     @Test
     fun `hex parser handles rgb rrggbb aarrggbb and invalid fallback`() {
-        assertNotNull(parseHexColor("#0F8"))
-        assertNotNull(parseHexColor("#18181B"))
-        assertNotNull(parseHexColor("#8018181B"))
+        val c3 = parseHexColor("#0F8")!!
+        assertEquals(1f, c3.alpha, 0.004f)
+        assertEquals(0f, c3.red, 0.004f)
+        assertEquals(1f, c3.green, 0.004f)
+        assertEquals(0x88 / 255f, c3.blue, 0.004f)
+
+        val c6 = parseHexColor("#18181B")!!
+        assertEquals(1f, c6.alpha, 0.004f)
+        assertEquals(0x18 / 255f, c6.red, 0.004f)
+        assertEquals(0x18 / 255f, c6.green, 0.004f)
+        assertEquals(0x1B / 255f, c6.blue, 0.004f)
+
+        val c8 = parseHexColor("#80183048")!!
+        assertEquals(0x80 / 255f, c8.alpha, 0.004f)
+        assertEquals(0x18 / 255f, c8.red, 0.004f)
+        assertEquals(0x30 / 255f, c8.green, 0.004f)
+        assertEquals(0x48 / 255f, c8.blue, 0.004f)
+
         assertNull(parseHexColor("not-a-color"))
+        assertNull(parseHexColor("-1234567"))
+        assertNull(parseHexColor("#-1234567"))
+        assertNull(parseHexColor("18181B"))
+        assertNull(parseHexColor("+123456"))
 
         val derived = deriveGlassScheme(
             ThemeSpec(
@@ -140,7 +159,7 @@ class ThemeSystemTest {
     }
 
     @Test
-    fun `backgroundLayer opacity clamps per kind`() {
+    fun `backgroundLayer opacity clamps per kind and guards NaN and oversized json`() {
         val glow = parseThemeSpecJson(
             """{"id":"glow","label":"Glow","backgroundLayer":{"kind":"ambient_glow","secondaryColor":"#445566","opacity":0.85}}""",
         ).getOrThrow()
@@ -152,6 +171,14 @@ class ThemeSystemTest {
         ).getOrThrow()
         assertEquals(BG_LAYER_SOLID, solid.backgroundLayer.kind)
         assertEquals(0f, solid.backgroundLayer.opacity, 0.0001f)
+
+        val nanLayer = com.zhuolin.yunkai.ui.theme.clampBackgroundLayer(
+            com.zhuolin.yunkai.ui.theme.BackgroundLayer(kind = BG_LAYER_SUBTLE_GRADIENT, opacity = Float.NaN),
+        )
+        assertEquals(0f, nanLayer.opacity, 0.0001f)
+
+        val huge = """{"id":"huge","label":"${"a".repeat(MAX_THEME_JSON_BYTES + 10)}"}"""
+        assertTrue(parseThemeSpecJson(huge).isFailure)
     }
 
     @Test
@@ -181,13 +208,20 @@ class ThemeSystemTest {
 
     @Test
     fun `custom themes json enforces 32-item cap and drops reserved entries`() {
-        val items = (1..40).map { i ->
-            ThemeSpec(id = "t-$i", label = "Theme $i", mode = if (i % 2 == 0) "dark" else "light")
+        val reserved = """[{"id":"$DEFAULT_THEME_ID","label":"Reserved Id"},{"id":"bad-label","label":"高级白"},"""
+        val valid = (1..36).joinToString(",") { i ->
+            """{"id":"t-$i","label":"Theme $i","mode":"${if (i % 2 == 0) "dark" else "light"}"}"""
         }
-        val encoded = encodeCustomThemesJson(items)
-        val decoded = parseCustomThemesJson(encoded)
+        val decoded = parseCustomThemesJson("$reserved$valid]")
         assertEquals(MAX_CUSTOM_THEMES, decoded.size)
         assertFalse(decoded.any { it.id == DEFAULT_THEME_ID })
+        assertFalse(decoded.any { it.id == "bad-label" })
+        assertEquals("t-1", decoded.first().id)
+
+        val encoded = encodeCustomThemesJson(
+            (1..40).map { i -> ThemeSpec(id = "e-$i", label = "Encoded $i") },
+        )
+        assertEquals(MAX_CUSTOM_THEMES, parseCustomThemesJson(encoded).size)
     }
 
     @Test
@@ -212,7 +246,7 @@ class ThemeSystemTest {
             override suspend fun getActiveThemeId() = DEFAULT_THEME_ID
             override suspend fun setActiveThemeId(id: String) {}
             override suspend fun getCustomThemes() = emptyList<ThemeSpec>()
-            override suspend fun setCustomThemes(themes: List<ThemeSpec>) {}
+            override suspend fun updateCustomThemes(transform: (List<ThemeSpec>) -> List<ThemeSpec>) = transform(emptyList())
         }
 
         var seenToolNames: List<String> = emptyList()

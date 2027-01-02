@@ -146,11 +146,7 @@ fun SettingsScreen(
                         toastState.show(if (id == DEFAULT_THEME_ID) "已切回极简基座" else "已切换主题")
                     },
                     onDeleteTheme = { spec ->
-                        app.appScope.launch {
-                            val remaining = customThemes.filterNot { it.id == spec.id }
-                            app.configStore.setCustomThemes(remaining)
-                            if (activeThemeId == spec.id) app.configStore.setActiveThemeId(DEFAULT_THEME_ID)
-                        }
+                        app.appScope.launch { app.configStore.deleteCustomThemeAndFallback(spec.id) }
                         toastState.show("已删除「${spec.label}」")
                     },
                     onResetDefault = {

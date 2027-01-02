@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
 // Avoids android.graphics.Color and org.json so all logic runs natively under JVM unit tests.
 
 const val MAX_CUSTOM_THEMES = 32
+const val MAX_THEME_JSON_BYTES = 65536
 const val MAX_GRADIENT_OPACITY = 0.35f
 const val MAX_GLOW_OPACITY = 0.22f
 
@@ -79,7 +80,6 @@ data class DerivedThemeResult(
     val adjustments: List<String>,
 )
 
-/** Strips `//`, `/* */` comments and trailing commas outside string literals. */
 fun stripJsonc(raw: String): String {
     val noComments = StringBuilder(raw.length)
     var i = 0
@@ -166,9 +166,10 @@ fun clampBackgroundLayer(layer: BackgroundLayer): BackgroundLayer {
         BG_LAYER_AMBIENT_GLOW -> BG_LAYER_AMBIENT_GLOW
         else -> BG_LAYER_SOLID
     }
+    val safeOpacity = if (layer.opacity.isNaN() || layer.opacity.isInfinite()) 0f else layer.opacity
     val opacity = when (kind) {
-        BG_LAYER_SUBTLE_GRADIENT -> layer.opacity.coerceIn(0f, MAX_GRADIENT_OPACITY)
-        BG_LAYER_AMBIENT_GLOW -> layer.opacity.coerceIn(0f, MAX_GLOW_OPACITY)
+        BG_LAYER_SUBTLE_GRADIENT -> safeOpacity.coerceIn(0f, MAX_GRADIENT_OPACITY)
+        BG_LAYER_AMBIENT_GLOW -> safeOpacity.coerceIn(0f, MAX_GLOW_OPACITY)
         else -> 0f
     }
     val secondary = layer.secondaryColor.trim().takeIf { parseHexColor(it) != null }.orEmpty()
@@ -208,15 +209,21 @@ private fun JsonObject.str(key: String): String =
 private fun JsonObject.flt(key: String): Float =
     (this[key] as? JsonPrimitive)?.doubleOrNull?.toFloat() ?: 0f
 
-/** Parses JSON/JSONC theme spec, ignoring unknown keys and accepting override keys inside `seeds`. */
 fun parseThemeSpecJson(raw: String): Result<ThemeSpec> = runCatching {
+    require(raw.toByteArray(Charsets.UTF_8).size <= MAX_THEME_JSON_BYTES) {
+        "主题 JSON 超过大小上限（${MAX_THEME_JSON_BYTES} 字节）"
+    }
     val stripped = stripJsonc(raw)
     require(stripped.isNotEmpty()) { "主题 JSON 不能为空" }
-    val root = themeJson.parseToJsonElement(stripped).jsonObject
+    parseThemeSpecObject(themeJson.parseToJsonElement(stripped).jsonObject).getOrThrow()
+}
+
+internal fun parseThemeSpecObject(root: JsonObject): Result<ThemeSpec> = runCatching {
     val seedsObj = (root["seeds"] as? JsonObject) ?: JsonObject(emptyMap())
     val ovObj = (root["overrides"] as? JsonObject) ?: JsonObject(emptyMap())
     val layerObj = (root["backgroundLayer"] as? JsonObject) ?: JsonObject(emptyMap())
 
+    fun pickSeed(key: String): String = seedsObj.str(key).ifEmpty { root.str(key) }
     fun pickOv(key: String): String = ovObj.str(key).ifEmpty { seedsObj.str(key) }
 
     val spec = ThemeSpec(
@@ -224,11 +231,11 @@ fun parseThemeSpecJson(raw: String): Result<ThemeSpec> = runCatching {
         label = root.str("label"),
         mode = root.str("mode").ifEmpty { "dark" },
         seeds = ThemeSeeds(
-            background = seedsObj.str("background"),
-            foreground = seedsObj.str("foreground"),
-            primary = seedsObj.str("primary"),
-            primaryForeground = seedsObj.str("primaryForeground"),
-            codeForeground = seedsObj.str("codeForeground"),
+            background = pickSeed("background"),
+            foreground = pickSeed("foreground"),
+            primary = pickSeed("primary"),
+            primaryForeground = pickSeed("primaryForeground"),
+            codeForeground = pickSeed("codeForeground"),
         ),
         overrides = ThemeOverrides(
             card = pickOv("card"),
@@ -266,7 +273,6 @@ fun parseCustomThemesJson(raw: String): List<ThemeSpec> {
 fun encodeCustomThemesJson(themes: List<ThemeSpec>): String =
     themeJson.encodeToString(ListSerializer(ThemeSpec.serializer()), themes.take(MAX_CUSTOM_THEMES))
 
-/** Derives a matte [GlassScheme] with WCAG 2.1 luminance polarity & contrast auto-repair. */
 fun deriveGlassScheme(spec: ThemeSpec): DerivedThemeResult {
     val isDark = spec.mode.lowercase() != "light"
     val base = if (isDark) DarkGlass else LightGlass
@@ -418,11 +424,4 @@ fun deriveGlassScheme(spec: ThemeSpec): DerivedThemeResult {
         contrastPrimary = (primaryContrast * 100.0).roundToInt() / 100.0,
         adjustments = notes,
     )
-}
-
-fun buildThemeSpecDiffSummary(result: DerivedThemeResult): String = buildString {
-    append("正文对比度 ${result.contrastBody}:1，主按钮对比度 ${result.contrastPrimary}:1")
-    if (result.adjustments.isNotEmpty()) {
-        append("；自动修正 ${result.adjustments.size} 项")
-    }
 }

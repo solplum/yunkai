@@ -6,11 +6,12 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-// Pure Kotlin WCAG 2.1 luminance, contrast, and hex utilities (JVM unit-test safe).
+private val HEX_COLOR_REGEX = Regex("^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
-/** Parses `#RGB`, `#RRGGBB`, or `#AARRGGBB` into a Compose [Color]; null on malformed input. */
 fun parseHexColor(raw: String): Color? {
-    val hex = raw.trim().removePrefix("#")
+    val trimmed = raw.trim()
+    if (!HEX_COLOR_REGEX.matches(trimmed)) return null
+    val hex = trimmed.substring(1)
     val expanded = when (hex.length) {
         3 -> buildString {
             append("FF")
@@ -20,8 +21,7 @@ fun parseHexColor(raw: String): Color? {
             }
         }
         6 -> "FF$hex"
-        8 -> hex
-        else -> return null
+        else -> hex
     }
     val argb = expanded.toLongOrNull(16) ?: return null
     val a = ((argb shr 24) and 0xFF).toInt() / 255f
@@ -75,7 +75,6 @@ internal fun flattenOver(fg: Color, bg: Color): Color {
     )
 }
 
-/** 16-step binary-search blend toward pure ink/paper until contrast >= [minRatio]. */
 fun ensureContrast(
     fg: Color,
     bg: Color,

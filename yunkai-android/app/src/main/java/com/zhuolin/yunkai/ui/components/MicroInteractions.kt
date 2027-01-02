@@ -71,7 +71,6 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-// Dual-edge optical hairline rim: subtle top specular edge fading into quiet bottom bevel
 @Composable
 fun Modifier.opticalRim(
     shape: Shape,
@@ -84,7 +83,6 @@ fun Modifier.opticalRim(
     shape = shape,
 )
 
-// 40dp morphing send/stop trigger: immediate dispatch after 50ms wind-up, shockwave ring, breathing stop square
 @Composable
 fun PaperPlaneSendButton(
     loading: Boolean,
@@ -199,21 +197,23 @@ fun PaperPlaneSendButton(
                 ) {
                     if (isStop || reduced) {
                         onClick()
-                    } else if (!launching) {
-                        launching = true
-                        scope.launch {
-                            launchProgress.animateTo(-1f, tween(GlassTokens.MS_PRESS, easing = GlassTokens.EASE_PRESS))
-                            // Dispatch immediately after the 50ms wind-up so send latency never waits for flight tail
-                            onClick()
-                            launch {
-                                shockProgress.snapTo(0f)
-                                shockProgress.animateTo(1f, tween(320, easing = GlassTokens.EASE))
-                                shockProgress.snapTo(0f)
+                    } else {
+                        // Dispatch synchronously on tap before launching animations so unmount cannot drop sends
+                        onClick()
+                        if (!launching) {
+                            launching = true
+                            scope.launch {
+                                launchProgress.animateTo(-1f, tween(GlassTokens.MS_PRESS, easing = GlassTokens.EASE_PRESS))
+                                launch {
+                                    shockProgress.snapTo(0f)
+                                    shockProgress.animateTo(1f, tween(320, easing = GlassTokens.EASE))
+                                    shockProgress.snapTo(0f)
+                                }
+                                launchProgress.animateTo(1f, tween(GlassTokens.MS_EMPH, easing = GlassTokens.EASE))
+                                delay(40)
+                                launchProgress.snapTo(0f)
+                                launching = false
                             }
-                            launchProgress.animateTo(1f, tween(GlassTokens.MS_EMPH, easing = GlassTokens.EASE))
-                            delay(40)
-                            launchProgress.snapTo(0f)
-                            launching = false
                         }
                     }
                 },
@@ -280,7 +280,6 @@ fun PaperPlaneSendButton(
     }
 }
 
-// 3 concentric breathing rings for thinking phase (static crisp geometry on reduced motion)
 @Composable
 fun BreathOrb(size: Dp = 20.dp, modifier: Modifier = Modifier) {
     val glass = LocalGlassScheme.current
@@ -310,7 +309,6 @@ fun BreathOrb(size: Dp = 20.dp, modifier: Modifier = Modifier) {
     }
 }
 
-// Clipped dual-harmonic wave liquid orb reacting to step progress
 @Composable
 fun TideProgressOrb(progress: Float, size: Dp = 24.dp, modifier: Modifier = Modifier) {
     val glass = LocalGlassScheme.current
@@ -354,7 +352,6 @@ fun TideProgressOrb(progress: Float, size: Dp = 24.dp, modifier: Modifier = Modi
     }
 }
 
-// Animated vector checkmark stroke-draw (0 -> 1)
 @Composable
 fun StrokeCheckmark(
     progress: Float,
@@ -378,7 +375,6 @@ fun StrokeCheckmark(
     }
 }
 
-// Vector dual-sheet clipboard -> vector checkmark + vertical AnimatedContent roll (1600ms auto-reset)
 @Composable
 fun CopyMorphButton(
     onCopy: () -> Unit,
