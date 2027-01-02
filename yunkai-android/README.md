@@ -1,37 +1,29 @@
 # 云开 Android 版（yunkai-android）
 
-Android 原生本地手机 AI Agent（Kotlin 2.0 + Jetpack Compose）：打开即对话，与 [yunkai-harmony](../yunkai-harmony) 共享核心 Agent/忆枢协议，OS 执行层与安全存储由 Android 独立演进。
+Android 原生本地手机 AI Agent（Kotlin 2.0 + Jetpack Compose）：打开即对话，与 [yunkai-harmony](../yunkai-harmony) 共享核心 Agent 契约、忆枢协议向量、`HtmlGuard` 与内置技能配方，OS 执行层、UI 与安全存储由 Android 独立演进。
 
-## 它是什么
+## 核心能力
 
-打开即对话的手机 AI Agent：
+- **AgentLoop 与多协议流式引擎**：原生适配 OpenAI / Anthropic / Gemini（`MAIN` / `VISION` / `LIGHT` / `LONG` 角色路由），配备严格 RFC 8259 流式快速路径（`StreamJsonFastPath`）、SSE 30s 卡流看门狗、零 delta 重连与取消中断；支持 10/25/50 三档步数与必应/DeepSeek 双轨联网。
+- **三级屏幕感知与闭环执行**：无障碍节点树 + 离线打包 ML Kit 中英 OCR（`OcrSpatialMerger` 空间归并）+ VLM 候选框二次复核；动作前后由 `PageDiffVerifier` 校验指纹与亮度网格，命中 `no_effect` / 意外弹窗 / `FLAG_SECURE` 黑屏立即中止旧坐标并重规划或人工接管；写操作经 `OperationJournal` 落盘，崩溃重启后锁入 `UNKNOWN` 拒绝盲目重放。
+- **后台独立屏（API 34+）**：支持 Shizuku / 无线 ADB `VirtualDisplay` 隔离执行，主屏占用拒劫持，命中隐私保护自动回收并切回人工接管。
+- **忆枢记忆引擎**：Room v9（含 `MIGRATION_8_9` 索引）持久化 `core`（`human` / `persona`）与 `archival`，BM25 采用单遍冷搜索、可复用倒排索引与布隆位掩码预过滤；`PrivacyGate` 覆盖严格/标准/自由三挡与入库前置脱敏。
+- **技能、画布与主题系统**：内置 `eli5`、`狗头军师` 与 `theme` 三技能，支持自建、粘贴导入及轨迹蒸馏 `Pending -> Active` SOP 技能；HTML 画布经 `HtmlGuard` 净化并以 `data:text/html;base64` 加载（禁用 JS）；外观采用极简建筑感 `高级白` / `高级黑` 基座、`@theme` 声明式自定义主题（WCAG AA 自动修复）与动效偏好控制。
+- **安全存储与悬浮交互**：API Key 与搜索 Key 经 `AndroidKeyStore` AES-GCM 加密落 DataStore；支持悬浮球半屏/全屏共享大脑面板、快捷磁贴与会话置顶/重命名/归档。
 
-- **AgentLoop 引擎**：LLM function-calling 主循环（支持 10/25/50 三档步数，默认 25 + 到顶续跑），内置 `web_search`（必应免 key 爬取 + DeepSeek 官方 API 双轨）/ `read_web` / `use_skill` 工具；工具失败以 `{"error":...}` 回传模型自行调整，绝不中断循环；支持 SSE 流式看门狗、零 delta 重连与取消中断。
-- **屏幕感知与三档安全写操作**：无障碍读屏 + `takeScreenshot()` 视觉接地（`VisualGrounding`）+ 隐私黑名单；写操作经 `propose_plan` 计划卡按三档（`AI 自审` / `事事过问` / `完全访问`）自动执行与急停，配合 `OperationJournal` 崩溃日志锁防止未知态盲目重放。
-- **双模型分工**：主模型对话与调度；仅 HTML 画布类技能（如 `@eli5`）进入长文隔离并切长文模型（智谱端点），对话/SOP 类技能（如 `@狗头军师`）完整保留忆枢记忆工具。
-- **忆枢记忆引擎**：Room v7 持久化 `core`（`human` / `persona`）+ BM25 检索 `archival` + 会话摘要 + 三级隐私挡位（含入库前置脱敏）。
-- **技能与 HTML 画布**：内置 `eli5` 与 `狗头军师` 双技能 + 自建/粘贴导入；HTML 讲解渲染成整页画布（`HtmlGuard` + WebView `data:base64` 加载，禁用 JS）。
-- **会话与安全存储**：API Key 与搜索 Key 经 `AndroidKeyStore` AES-GCM 加密落 DataStore；支持悬浮球半屏/全屏面板、会话置顶/重命名/归档、通透与极光双皮肤及三档主题。
-
-## 构建
+## 构建、测试与测速
 
 ```bash
-# 需 ANDROID_HOME 与完整 JDK 17/21（可用 tests/fullflow/tools/run_gradle.py 自动探测）
-./gradlew assembleDebug        # 产物 app/build/outputs/apk/debug/app-debug.apk
-./gradlew testDebugUnitTest    # JVM 单测（290+ 用例，无需模拟器）
+# 需 ANDROID_HOME 与完整 JDK 21（可用 tests/fullflow/tools/run_gradle.py 自动探测）
+./gradlew assembleDebug                  # 产物 app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest --no-daemon  # 47 套 / 371 项 JVM 单测（2027-01-02 全绿）
+YUNKAI_BENCH=1 ./gradlew testDebugUnitTest --tests com.zhuolin.yunkai.perf.CorePerfBenchmark --no-daemon
 ```
 
-minSdk 30（Android 11+），targetSdk/compileSdk 36。首启在设置页填 OpenAI 兼容 API 地址/密钥/模型即可用；搜索默认必应免 key。
+`minSdk 30`（Android 11+），`targetSdk` / `compileSdk 36`。首启在设置页选择协议并填入 API 地址、密钥与模型即可使用；搜索默认必应免 key。
 
-## 文档
+## 相关文档
 
 - `docs/openminis-notes.md`：OpenMinis（GPLv3）只读调研笔记
-- `../yunkai-harmony/`：可移植内核与忆枢评测向量的对照参考（OS 执行层、UI 与安全存储不再强制全栈同步）
-
-
-## 手机操作可靠性（2026-11-02）
-
-Android 操作计划等待手势完成回调；结果未知时停止并保留待核实记录，重启后不会自动重放。
-每步操作前核对目标前台应用；确认后需要手动切回目标应用。
-为避免覆盖用户剪贴板，无法通过无障碍输入的自绘输入框目前提示用户手动输入。
-这些改动已通过离线单测与构建，尚未进行真机验收；后台独立屏幕仍是隔离原型。
+- `../yunkai-harmony/`：可移植内核与忆枢评测向量的对照参考
+- [../docs/mika-evolution-plan.md](../docs/mika-evolution-plan.md)：Phase 0–2 演进与对标记录

@@ -211,5 +211,15 @@ class CoreRegressionTest {
         assertEquals(0.0, com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(100, 100, 50, 50, 0, 0, 150, 150), 0.0)
         assertEquals(0.0, com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(0, 0, 150, 150, 100, 100, 50, 50), 0.0)
         assertEquals(0.0, com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(10, 10, 10, 50, 0, 0, 100, 100), 0.0)
+        val extreme = com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(
+            Int.MIN_VALUE, Int.MIN_VALUE, Int.MAX_VALUE, Int.MAX_VALUE,
+            0, 0, 100, 100,
+        )
+        assertEquals(0.0, extreme, 1e-6)
+        val wide = com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(
+            -2_000_000_000, 0, 2_000_000_000, 100,
+            -1_000_000_000, 0, 1_000_000_000, 100,
+        )
+        assertEquals(0.5, wide, 1e-9)
     }
 }

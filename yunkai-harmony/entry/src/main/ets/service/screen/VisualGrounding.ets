@@ -232,7 +232,7 @@ export class VisualGrounding {
     try {
       const packer: image.ImagePacker = image.createImagePacker();
       try {
-        const jpegBuf: ArrayBuffer = await packer.packing(pm, { format: 'image/jpeg', quality: 75 });
+        const jpegBuf: ArrayBuffer = await packer.packToData(pm, { format: 'image/jpeg', quality: 75 });
         return new util.Base64Helper().encodeToStringSync(new Uint8Array(jpegBuf));
       } finally {
         try {

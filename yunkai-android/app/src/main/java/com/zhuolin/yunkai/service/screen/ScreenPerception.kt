@@ -301,9 +301,9 @@ internal object OcrSpatialMerger {
         val it = maxOf(at, bt)
         val ir = minOf(ar, br)
         val ib = minOf(ab, bb)
-        val inter = (ir - il).toDouble() * (ib - it).toDouble()
-        val areaA = (ar - al).toDouble() * (ab - at).toDouble()
-        val areaB = (br - bl).toDouble() * (bb - bt).toDouble()
+        val inter = (ir.toDouble() - il.toDouble()) * (ib.toDouble() - it.toDouble())
+        val areaA = (ar.toDouble() - al.toDouble()) * (ab.toDouble() - at.toDouble())
+        val areaB = (br.toDouble() - bl.toDouble()) * (bb.toDouble() - bt.toDouble())
         val union = areaA + areaB - inter
         return if (union <= 0.0) 0.0 else inter / union
     }

@@ -11,8 +11,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
 import kotlin.coroutines.resume
 import com.zhuolin.yunkai.ui.flash.FlashActivity
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
 // 无障碍读屏+写操作服务：按需读「当前前台窗口」节点树，M2a 起提供手势注入基元（不订阅事件流）。
@@ -30,6 +33,7 @@ class ScreenSenseService : AccessibilityService() {
     // 5s 后仍未重绑才算真断——运行时看护（2026-10-07 用户定案）：后台发通知、
     // 前台/回 app 弹修复引导（A11yWatchdog），替代旧 toast（点掉即逝，无行动入口）
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val disconnectNotice = Runnable {
         if (instance == null) {
             A11yWatchdog.onConfirmedDisconnected(this)
@@ -59,6 +63,7 @@ class ScreenSenseService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         android.util.Log.i("yunkai", "a11y onUnbind")
         instance = null
+        serviceScope.coroutineContext.cancelChildren()
         FloatingBall.remove()
         // M2c-T13：服务被系统回收/用户关闭时给一次明确回执，避免「读屏突然失灵」无解释
         //（去抖：见 disconnectNotice，闪断重绑场景不弹）
@@ -66,11 +71,17 @@ class ScreenSenseService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(disconnectNotice)
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
     // 球的显隐原本只挂在设置页开关动作上：服务闪断重绑、app 重启后都不补显
     //（真机 2026-09-25 实测当 bug）。(重)绑定时按配置补显；screenSense 关着则不加，与开关 off 语义一致。
     // 配置读在 IO，addView 必须回主线程（ViewRootImpl 要主线程 Looper，IO 直调即崩）
     private fun restoreBallIfEnabled() {
-        GlobalScope.launch(Dispatchers.IO) {
+        serviceScope.launch {
             // 悬浮球长期开关（ballEnabled，2026-10-02）+ 单次隐藏（拖底删除圈 sessionHidden）：
             // 两者任一不满足都不补显；屏幕感知本身保持开启
             val on = com.zhuolin.yunkai.store.ConfigStore(applicationContext).getScreenSense() &&
@@ -183,7 +194,7 @@ class ScreenSenseService : AccessibilityService() {
                                     ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR,
                                     "截屏缓冲解码失败",
                                 )
-                            cont.resume(res) {
+                            cont.resume(res) { _, _, _ ->
                                 if (bmp != null && !bmp.isRecycled) bmp.recycle()
                             }
                         } else if (bmp != null && !bmp.isRecycled) {
@@ -201,7 +212,7 @@ class ScreenSenseService : AccessibilityService() {
                             } else {
                                 ScreenCaptureResult.Failed(errorCode, "截屏失败 (code=$errorCode)")
                             }
-                            cont.resume(res) {}
+                            cont.resume(res) { _, _, _ -> }
                         }
                     }
                 },
@@ -381,7 +392,6 @@ class ScreenSenseService : AccessibilityService() {
     }
 
     fun collectVisiblePasswordRects(): List<Rect> {
-        val out = mutableListOf<Rect>()
         val roots = mutableListOf<AccessibilityNodeInfo>()
         for (w in windows) {
             if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
@@ -389,22 +399,7 @@ class ScreenSenseService : AccessibilityService() {
             }
         }
         if (roots.isEmpty()) rootInActiveWindow?.let { roots.add(it) }
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        for (r in roots) {
-            queue.clear()
-            queue.add(r)
-            var visited = 0
-            while (queue.isNotEmpty() && visited < 400 && out.size < 40) {
-                val n = queue.removeFirst(); visited++
-                if (n.isPassword) {
-                    val rect = Rect()
-                    n.getBoundsInScreen(rect)
-                    if (rect.width() > 0 && rect.height() > 0) out.add(rect)
-                }
-                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
-            }
-        }
-        return out
+        return collectPasswordRectsFromRoots(roots)
     }
 
     // Unlike readForeground, action dispatch must never use the app behind our overlay.
@@ -460,7 +455,7 @@ class ScreenSenseService : AccessibilityService() {
     }
 
     internal fun collectNodesDfs(n: AccessibilityNodeInfo, depth: Int, out: MutableList<ScreenNode>) {
-        dfs(n, depth, out)
+        collectScreenNodesDfs(n, depth, out)
     }
 
     fun readDisplay(displayId: Int): Pair<String, List<ScreenNode>>? =
@@ -479,39 +474,7 @@ class ScreenSenseService : AccessibilityService() {
         if (displayId == android.view.Display.DEFAULT_DISPLAY) findFocusedEditable()
         else findFocusedEditableForVirtualDisplay(this, displayId)
 
-    // DFS 采集：节点预算 600 / 深度 24，防巨型页面拖垮工具调用。
-    // 只收「有文本或可点击」的节点；文本上限 80 字防超长段落撑爆快照。
     private fun dfs(n: AccessibilityNodeInfo, depth: Int, out: MutableList<ScreenNode>) {
-        if (out.size >= 600 || depth > 24) return
-        val pwd = n.isPassword
-        val txt = if (pwd) "" else {
-            (n.text?.toString()?.trim()?.take(80))?.ifEmpty { null }
-                ?: n.contentDescription?.toString()?.trim()?.take(80)?.ifEmpty { null }
-                ?: n.hintText?.toString()?.trim()?.take(80)?.ifEmpty { null }
-                ?: ""
-        }
-        val r = Rect()
-        n.getBoundsInScreen(r)
-        if (txt.isNotEmpty() || n.isClickable || n.isEditable) {
-            out.add(ScreenNode(
-                text = txt,
-                cls = n.className?.toString()?.substringAfterLast('.') ?: "",
-                cx = r.centerX(),
-                cy = r.centerY(),
-                clickable = n.isClickable,
-                isPassword = pwd,
-                left = r.left,
-                top = r.top,
-                right = r.right,
-                bottom = r.bottom,
-                editable = n.isEditable,
-                focused = n.isFocused,
-                checked = n.isChecked,
-                selected = n.isSelected,
-            ))
-        }
-        for (i in 0 until n.childCount) {
-            n.getChild(i)?.let { dfs(it, depth + 1, out) }
-        }
+        collectScreenNodesDfs(n, depth, out)
     }
 }

@@ -3,8 +3,9 @@ package com.zhuolin.yunkai.store
 // 门0 P10：迁移链连续性 JVM 测试——「链上有跳号/漏挂迁移」类缺陷的回归锚点
 //（B3 崩溃缺陷即迁移盲区产物；MigrationTestHelper 全量用例受历史版本 schema JSON 缺失所限，
 // 前置=schema 导出已开（app/schemas/），自 v5 起后续版本可逐版补 helper 用例）。
-import androidx.room.migration.Migration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DbMigrationChainTest {
@@ -33,7 +34,10 @@ class DbMigrationChainTest {
     }
 
     @Test
-    fun `全部迁移对象都是 Migration 实例（数组类型守卫）`() {
-        DB_MIGRATIONS.forEach { assertEquals(true, it is Migration) }
+    fun `全部迁移对象非空且版本递增`() {
+        DB_MIGRATIONS.forEach {
+            assertNotNull(it)
+            assertTrue(it.endVersion > it.startVersion)
+        }
     }
 }

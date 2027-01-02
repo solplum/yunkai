@@ -29,10 +29,10 @@ Watch the full 52-second narrated walkthrough covering screen reading, three-tie
 | Everyday scenario | What Yunkai does |
 |---|---|
 | Ask something while inside another app | Tap the floating ball to open a half-screen panel on Android; HarmonyOS acts as a full-screen assistant with an optional keyboard top bar (`YunkaiInputMethodAbility`) |
-| "Open settings and update this toggle" | Validates a step plan and runs under your approval rules, pausing on gated actions and comparing page diffs after every step (via Companion HDC Relay on HarmonyOS) |
+| "Open settings and update this toggle" | Validates a step plan and runs under your approval rules, pausing on gated actions and comparing page diffs after every step (HarmonyOS supports PC-free wireless HDC direct transport or optional Companion HDC Relay) |
 | Stop repeating personal context | Saves preferences and facts locally in Yishu memory and surfaces relevant entries across new chats |
 | Read long files on your phone | Parses `docx`, `xlsx`, `txt`, or images on-device (plus text-based `PDF` on Android) before sending needed content to your configured model |
-| Learn faster or automate repeat flows | Import `@skill` playbooks, render `@eli5` interactive HTML explainer canvases, or distill verified runs into reviewable replay skills |
+| Learn faster, customize look, or automate flows | Import `@skill` playbooks, render `@eli5` interactive HTML explainer canvases, customize monochrome themes with `@theme` (WCAG AA auto-repair), or distill verified runs into reviewable replay skills |
 
 ## Screenshots
 
@@ -75,24 +75,24 @@ For background isolation: Android 14+ supports Shizuku or wireless ADB `VirtualD
 | Multi-step agent chat (streaming, cancel, Bing/DeepSeek search) | Yes | Yes |
 | Multi-protocol models (`OpenAI` / `Anthropic` / `Gemini`, per-role routing) | Yes | Yes |
 | Screen reading (tiered UI tree + offline OCR + VLM + page-diff check) | Yes | Yes ¹ |
-| Safe screen actions (plan verification, privacy gate, receipts, `UNKNOWN` lock) | Yes | Yes (via Companion relay) ¹ |
+| Safe screen actions (plan verification, privacy gate, receipts, `UNKNOWN` lock) | Yes | Yes (wireless HDC direct / optional relay) ¹ |
 | Clipboard-free safe text injection (password/OTP refusal, epoch guard) | Yes | Yes (optional Yunkai IME) ² |
 | Background display isolation (main-screen guard, privacy revocation) | Yes (Android 14+) | Probed (`multi_screen` / Companion fallback) ¹ |
 | Privacy protection (banking blacklist, native `FLAG_SECURE` / `AVScreenCapture` gate) | Yes | Yes |
 | Floating ball, half-screen quick panel, and quick-settings tile | Yes | N/A (in-app + IME top bar) ² |
 | Yishu local memory (client-scheduled summaries, BM25 search, 3-tier privacy) | Yes | Yes |
-| Skills & canvas (`@skill`, auto-routing, trajectory SOP distillation, HTML canvas) | Yes | Yes |
+| Skills, themes & canvas (`@skill`, auto-routing, SOP distillation, `@theme`, HTML canvas) | Yes | Yes |
 | Ecosystem integration (LiveView fallback notify, `WorkScheduler`, A2A `AgentExtension`) | N/A | Wired & tested (`phaseH4Test`) |
 | Local document parsing & Q&A (zero 3rd-party deps for image/txt/docx/xlsx) | Yes (text PDF via PdfBox-Android) | Yes (no PDF yet) |
 
-> ¹ Retail HarmonyOS NEXT restricts sideloaded third-party `AccessibilityExtensionAbility` and system-level capture/input injection permissions; HarmonyOS achieves closed-loop control via the Dual-Track Four-Protocol architecture (`AVScreenCapture` + `CoreVisionKit` + `Companion HDC Relay` `hdc rport` + `@ohos.UiTest`).
+> ¹ Retail HarmonyOS NEXT restricts sideloaded third-party `AccessibilityExtensionAbility` and system-level capture/input injection permissions; HarmonyOS achieves closed-loop control via the Dual-Track Four-Protocol architecture (`AVScreenCapture` + `CoreVisionKit` + PC-free on-device wireless `NativeHdcDirectTransport` / optional `Companion HDC Relay` `hdc rport` + `@ohos.UiTest`).
 > ² HarmonyOS NEXT does not expose global floating-ball overlay windows to standard apps; HarmonyOS offers the optional `YunkaiInputMethodAbility` extension (keyboard top bar + `InputClient.insertText` clipboard-free Chinese/Emoji/multiline input).
 
 ## Quick start
 
 1. Install or build the app, open **Settings**, pick your protocol (`Auto` / `OpenAI` / `Anthropic` / `Gemini`), and configure your API URL, API key, and per-role model names.
 2. On Android, turn on **Screen Sense** in Settings and grant the system accessibility service for on-device screen reading and automation.
-3. On HarmonyOS NEXT, optionally enable **云开输入法** in system keyboard settings for clipboard-free Chinese/multiline injection, and run `yunkai-harmony/scripts/hdc_relay.py` over `hdc rport` when using Companion cross-app execution.
+3. On HarmonyOS NEXT, optionally enable **云开输入法** in system keyboard settings for clipboard-free Chinese/multiline injection. For cross-app execution, enter the on-device wireless debugging port in **Settings** (`NativeHdcDirectTransport`, PC-free) or optionally run `yunkai-harmony/scripts/hdc_relay.py` over `hdc rport`.
 
 ### Build from source
 
@@ -127,7 +127,7 @@ flowchart LR
     Loop --> Memory["Yishu memory\nBM25 search / summaries / PrivacyGate"]
     Loop --> Skill["Skills &amp; canvas\n@skill / trajectory distillation / sandboxed WebView"]
     Loop --> LLM["Multi-protocol Model Client\nOpenAI / Anthropic / Gemini (MAIN/VISION/LIGHT/LONG)"]
-    Screen --> Store[("Encrypted Local Storage\nRoom + AndroidKeyStore AES-GCM\nRDB v4 + Preferences + HUKS AES-GCM")]
+    Screen --> Store[("Encrypted Local Storage\nRoom v9 + AndroidKeyStore AES-GCM\nRDB v4 + Preferences + HUKS AES-GCM")]
     Memory --> Store
 ```
 
@@ -136,7 +136,7 @@ flowchart LR
 
 ### Test suite and shared vectors
 
-- **Unit tests**: **340** Android JVM `@Test` cases and **109** HarmonyOS test cases declared in source (**108** on-device `ohosTest` Hypium cases across `Logic.test.ets`, `ThemeMode.test.ets`, `PhaseH1.test.ets`, `PhaseH2.test.ets`, `PhaseH3.test.ets`, `PhaseH4.test.ets`, and `Ability.test.ets`—verified `108/108` passing on both real HUAWEI Pura 70 and DevEco emulator—plus `1` local unit test).
+- **Unit tests & benchmarks**: **371** Android JVM `@Test` cases across **47** suites (including `CoreRegressionTest`, `ThemeSystemTest`, `ThemeToolsContractTest`, `DbMigrationChainTest`, and the 17-item `CorePerfBenchmark` enabled via `YUNKAI_BENCH=1`). **126** HarmonyOS `ohosTest` Hypium cases across `Ability.test.ets`, `Logic.test.ets`, `ThemeMode.test.ets`, `PhaseH1.test.ets`..`PhaseH4.test.ets`, and `ThemeSystem.test.ets` (verified `126/126` passing on DevEco emulator), plus the 17-item Node benchmark `node yunkai-harmony/scripts/perf_bench.mjs`.
 - **Cross-platform vectors**: Shared `bm25_cases.json`, `migrate_cases.json`, and `privacy_cases.json` vectors verified byte-for-byte across Android and HarmonyOS.
 - **End-to-end verification**: Scripted device verification (`yunkai-harmony/.agents/skills/verify/scripts/harmony_verify.py`) covering HUKS encryption, offline OCR, privacy gates, live `hdc rport` Companion probing, IME registration, and bundle extensions.
 

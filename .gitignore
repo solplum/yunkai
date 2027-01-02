@@ -18,5 +18,8 @@ entry/build/
 # 本机运行态
 .mimosa/
 .v2c/
+.audit/
 out/
 _dump.json
+*.preferences_pb
+*.db
