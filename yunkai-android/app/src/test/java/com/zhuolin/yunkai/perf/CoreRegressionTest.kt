@@ -145,5 +145,71 @@ class CoreRegressionTest {
             "",
             com.zhuolin.yunkai.service.llm.extractOpenAiFastContent("""{"choices":[{"delta":{"content":""}}]}"""),
         )
+        assertEquals(
+            "a\nb",
+            com.zhuolin.yunkai.service.llm.extractOpenAiFastContent("""{"id":"chatcmpl-1","choices":[{"delta":{"content":"a\nb"}}]}"""),
+        )
+        assertEquals(
+            null,
+            com.zhuolin.yunkai.service.llm.extractAnthropicFastText("""{"type":"content_block_delta","index":01,"delta":{"type":"text_delta","text":"abcd"}}"""),
+        )
+    }
+
+    @Test
+    fun llmFastPaths_rejectEscapedKeysAndMalformedSkippedJson() {
+        val oaiEscapedKey = """{"choi\u0063es":[{"delta":{"content":"REAL"}}],"choices":[{"delta":{"content":"FAKE"}}]}"""
+        assertEquals(null, com.zhuolin.yunkai.service.llm.extractOpenAiFastContent(oaiEscapedKey))
+
+        val oaiEscapedTool = "data: {\"choices\":[{\"delta\":{\"content\":\"HI\",\"tool_\\u0063alls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"ping\",\"arguments\":\"{}\"}}]}}]}\n\ndata: [DONE]\n\n"
+        val oaiMsg = OpenAiAdapter.parseStream(Buffer().writeUtf8(oaiEscapedTool), {}, null, {})
+        assertEquals("HI", oaiMsg.content)
+        assertEquals(1, oaiMsg.toolCalls?.size)
+        assertEquals("ping", oaiMsg.toolCalls?.first()?.function?.name)
+
+        val oaiEscapedReasoning = "data: {\"choices\":[{\"delta\":{\"content\":\"A\",\"reason\\u0069ng_content\":\"TH\"}}]}\n\ndata: [DONE]\n\n"
+        var seenThinking = ""
+        val oaiThinkMsg = OpenAiAdapter.parseStream(Buffer().writeUtf8(oaiEscapedReasoning), {}, { seenThinking = it }, {})
+        assertEquals("A", oaiThinkMsg.content)
+        assertEquals("TH", seenThinking)
+
+        val gemEscapedThought = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"SECRET\",\"t\\u0068ought\":true}]},\"finishReason\":\"STOP\"}]}\n\n"
+        var gemThinking = ""
+        val gemMsg = GeminiAdapter.parseStream(Buffer().writeUtf8(gemEscapedThought), {}, { gemThinking = it }, {})
+        assertEquals("", gemMsg.content)
+        assertEquals("SECRET", gemThinking)
+
+        val gemEscapedCall = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"OK\",\"function\\u0043all\":{\"name\":\"go\",\"args\":{}}}]},\"finishReason\":\"STOP\"}]}\n\n"
+        val gemCallMsg = GeminiAdapter.parseStream(Buffer().writeUtf8(gemEscapedCall), {}, null, {})
+        assertEquals("OK", gemCallMsg.content)
+        assertEquals(1, gemCallMsg.toolCalls?.size)
+        assertEquals("go", gemCallMsg.toolCalls?.first()?.function?.name)
+
+        val malformed = listOf(
+            """{"choices":[{"delta":{"content":"LEAK"}}],"bad":tru}""",
+            """{"choices":[{"delta":{"content":"LEAK"}}],"bad":"x\z"}""",
+            """{"choices":[{"delta":{"content":"LEAK"}}],"bad":[}]}""",
+            """{"choices":[{"delta":{"content":"LEAK"}}],"bad":1e}""",
+            """{"choices":[{"delta":{"content":"LEAK"}}],"bad":01}""",
+        )
+        for (raw in malformed) {
+            assertEquals(null, com.zhuolin.yunkai.service.llm.extractOpenAiFastContent(raw))
+            val parsed = OpenAiAdapter.parseStream(Buffer().writeUtf8("data: $raw\n\ndata: [DONE]\n\n"), {}, null, {})
+            assertEquals("", parsed.content)
+        }
+        assertEquals(
+            null,
+            com.zhuolin.yunkai.service.llm.extractAnthropicFastText("""{"type":"content_block_delta","delta":{"type":"text_delta","text":"LEAK"},"bad":nul}"""),
+        )
+        assertEquals(
+            null,
+            com.zhuolin.yunkai.service.llm.extractGeminiFastText("""{"candidates":[{"content":{"parts":[{"text":"LEAK"}]}}],"bad":[1,]}"""),
+        )
+    }
+
+    @Test
+    fun ocrSpatialMerger_iouRectReturnsZeroForDegenerateInvertedRects() {
+        assertEquals(0.0, com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(100, 100, 50, 50, 0, 0, 150, 150), 0.0)
+        assertEquals(0.0, com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(0, 0, 150, 150, 100, 100, 50, 50), 0.0)
+        assertEquals(0.0, com.zhuolin.yunkai.service.screen.OcrSpatialMerger.iouRect(10, 10, 10, 50, 0, 0, 100, 100), 0.0)
     }
 }

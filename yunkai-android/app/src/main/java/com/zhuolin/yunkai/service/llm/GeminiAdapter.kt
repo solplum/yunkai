@@ -177,17 +177,10 @@ object GeminiAdapter : ModelAdapter {
                 sawFinishReason = true
                 break
             }
-            // Fast path strictly bounded to root.candidates[0].content.parts[0].text (single part, no extras).
-            if (payload.contains("\"text\"") &&
-                !payload.contains("\"functionCall\"") && !payload.contains("\"thought\"") &&
-                !payload.contains("\"finishReason\"") && !payload.contains("\"error\"") &&
-                !payload.contains("\"inlineData\"") && !payload.contains("\"thoughtSignature\"")
-            ) {
-                val fastText = extractGeminiFastText(payload)
-                if (fastText != null) {
-                    output.text(fastText)
-                    continue
-                }
+            val fastText = extractGeminiFastText(payload)
+            if (fastText != null) {
+                output.text(fastText)
+                continue
             }
             if (readParts(payload, output, calls)) {
                 sawFinishReason = true

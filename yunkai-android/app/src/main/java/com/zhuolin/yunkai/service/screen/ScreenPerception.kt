@@ -292,18 +292,18 @@ internal object OcrSpatialMerger {
     private fun iou(a: OcrTextLine, b: OcrTextLine): Double =
         iouRect(a.left, a.top, a.right, a.bottom, b.left, b.top, b.right, b.bottom)
 
-    private fun iouRect(
+    internal fun iouRect(
         al: Int, at: Int, ar: Int, ab: Int,
         bl: Int, bt: Int, br: Int, bb: Int,
     ): Double {
-        if (ar <= bl || br <= al || ab <= bt || bb <= at) return 0.0
+        if (ar <= al || ab <= at || br <= bl || bb <= bt || ar <= bl || br <= al || ab <= bt || bb <= at) return 0.0
         val il = maxOf(al, bl)
         val it = maxOf(at, bt)
         val ir = minOf(ar, br)
         val ib = minOf(ab, bb)
         val inter = (ir - il).toDouble() * (ib - it).toDouble()
-        val areaA = ((ar - al).coerceAtLeast(0)).toDouble() * ((ab - at).coerceAtLeast(0)).toDouble()
-        val areaB = ((br - bl).coerceAtLeast(0)).toDouble() * ((bb - bt).coerceAtLeast(0)).toDouble()
+        val areaA = (ar - al).toDouble() * (ab - at).toDouble()
+        val areaB = (br - bl).toDouble() * (bb - bt).toDouble()
         val union = areaA + areaB - inter
         return if (union <= 0.0) 0.0 else inter / union
     }
