@@ -177,21 +177,16 @@ object GeminiAdapter : ModelAdapter {
                 sawFinishReason = true
                 break
             }
-            // Fast path only when parts holds a single {"text":"..."} object (no extra parts/signatures/candidates).
-            val partsMarker = "\"parts\":[{\"text\":"
-            val partsIdx = payload.indexOf(partsMarker)
-            if (partsIdx >= 0 && payload.indexOf("\"parts\":", partsIdx + 8) < 0 &&
+            // Fast path strictly bounded to root.candidates[0].content.parts[0].text (single part, no extras).
+            if (payload.contains("\"text\"") &&
                 !payload.contains("\"functionCall\"") && !payload.contains("\"thought\"") &&
                 !payload.contains("\"finishReason\"") && !payload.contains("\"error\"") &&
                 !payload.contains("\"inlineData\"") && !payload.contains("\"thoughtSignature\"")
             ) {
-                val closePart = findObjectClose(payload, partsIdx + 9)
-                if (closePart > 0 && closePart + 1 < payload.length && payload[closePart + 1] == ']') {
-                    val fastText = extractFastJsonString(payload, "\"text\":", partsIdx + 9, closePart)
-                    if (fastText != null) {
-                        output.text(fastText)
-                        continue
-                    }
+                val fastText = extractGeminiFastText(payload)
+                if (fastText != null) {
+                    output.text(fastText)
+                    continue
                 }
             }
             if (readParts(payload, output, calls)) {

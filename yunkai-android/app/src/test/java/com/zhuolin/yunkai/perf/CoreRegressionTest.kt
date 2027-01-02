@@ -88,6 +88,14 @@ class CoreRegressionTest {
         val payload2 = "data: {\"choices\":[{\"delta\":{}},{\"delta\":{\"content\":\"WRONG_CHOICE\"}}]}\n\ndata: [DONE]\n\n"
         val msg2 = OpenAiAdapter.parseStream(Buffer().writeUtf8(payload2), {}, null, {})
         assertEquals("", msg2.content)
+
+        val payload3 = "data: {\"extra\":{\"delta\":{\"content\":\"SPOOFED\"}},\"choices\":[{\"delta\":{}}]}\n\ndata: [DONE]\n\n"
+        val msg3 = OpenAiAdapter.parseStream(Buffer().writeUtf8(payload3), {}, null, {})
+        assertEquals("", msg3.content)
+
+        val payload4 = "data: {\"choices\":[],\"delta\":{\"content\":\"NO_CHOICE\"}}\n\ndata: [DONE]\n\n"
+        val msg4 = OpenAiAdapter.parseStream(Buffer().writeUtf8(payload4), {}, null, {})
+        assertEquals("", msg4.content)
     }
 
     @Test
@@ -96,6 +104,11 @@ class CoreRegressionTest {
             "data: {\"type\":\"message_stop\"}\n\n"
         val msg = AnthropicAdapter.parseStream(Buffer().writeUtf8(sse), {}, null, {})
         assertEquals("", msg.content)
+
+        val spoof = "data: {\"type\":\"other\",\"extra\":{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"SPOOF\"}}}\n\n" +
+            "data: {\"type\":\"message_stop\"}\n\n"
+        val msgSpoof = AnthropicAdapter.parseStream(Buffer().writeUtf8(spoof), {}, null, {})
+        assertEquals("", msgSpoof.content)
     }
 
     @Test
@@ -104,5 +117,33 @@ class CoreRegressionTest {
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"!\"}]},\"finishReason\":\"STOP\"}]}\n\n"
         val msg = GeminiAdapter.parseStream(Buffer().writeUtf8(sse), {}, null, {})
         assertEquals("Hello world!", msg.content)
+
+        val spoof = "data: {\"extra\":{\"parts\":[{\"text\":\"SPOOF\"}]},\"candidates\":[{\"content\":{\"parts\":[]},\"finishReason\":\"STOP\"}]}\n\n"
+        val msgSpoof = GeminiAdapter.parseStream(Buffer().writeUtf8(spoof), {}, null, {})
+        assertEquals("", msgSpoof.content)
+    }
+
+    @Test
+    fun llmFastPaths_hitCanonicalSingleTextDeltas() {
+        assertEquals(
+            "abcd",
+            com.zhuolin.yunkai.service.llm.extractOpenAiFastContent("""{"choices":[{"delta":{"content":"abcd"}}]}"""),
+        )
+        assertEquals(
+            "abcd",
+            com.zhuolin.yunkai.service.llm.extractAnthropicFastText("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"abcd"}}"""),
+        )
+        assertEquals(
+            "abcd",
+            com.zhuolin.yunkai.service.llm.extractGeminiFastText("""{"candidates":[{"content":{"parts":[{"text":"abcd"}]}}]}"""),
+        )
+        assertEquals(
+            null,
+            com.zhuolin.yunkai.service.llm.extractGeminiFastText("""{"candidates":[{"content":{"parts":[{"text":"Hello"},{"text":" world"}]}}]}"""),
+        )
+        assertEquals(
+            "",
+            com.zhuolin.yunkai.service.llm.extractOpenAiFastContent("""{"choices":[{"delta":{"content":""}}]}"""),
+        )
     }
 }

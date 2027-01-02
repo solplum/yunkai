@@ -127,77 +127,250 @@ private fun isValidJsonNumber(s: String): Boolean {
     return i == n
 }
 
-// Fast JSON string value extractor bounded strictly inside [fromIndex, toIndex) so it cannot leak across objects.
-internal fun extractFastJsonString(
-    payload: String,
-    fieldMarker: String,
-    fromIndex: Int = 0,
-    toIndex: Int = payload.length,
-): String? {
-    val limit = minOf(toIndex, payload.length)
-    val idx = payload.indexOf(fieldMarker, fromIndex)
-    if (idx < 0 || idx + fieldMarker.length > limit) return null
-    var i = idx + fieldMarker.length
-    while (i < limit && (payload[i] == ' ' || payload[i] == '\t' || payload[i] == '\r' || payload[i] == '\n')) i++
-    if (i >= limit || payload[i] != '"') return null
-    i++
-    val start = i
-    var hasEscape = false
+private fun skipWs(s: String, from: Int, limit: Int): Int {
+    var i = from
     while (i < limit) {
-        val c = payload[i]
-        if (c == '"') {
-            return if (!hasEscape) payload.substring(start, i) else unescapeJsonSlice(payload, start, i)
-        }
+        val c = s[i]
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') break
+        i++
+    }
+    return i
+}
+
+private fun skipJsonString(s: String, quoteIdx: Int, limit: Int): Int {
+    if (quoteIdx >= limit || s[quoteIdx] != '"') return -1
+    var i = quoteIdx + 1
+    while (i < limit) {
+        val c = s[i]
+        if (c == '"') return i + 1
         if (c == '\\') {
-            hasEscape = true
+            if (i + 1 >= limit) return -1
             i += 2
             continue
         }
-        if (c < ' ') return null
+        if (c < ' ') return -1
         i++
     }
-    return null
+    return -1
 }
 
-// Finds the matching closing '}' for a '{' at openBraceIdx, respecting strings and escapes.
-internal fun findObjectClose(s: String, openBraceIdx: Int): Int {
-    val n = s.length
-    if (openBraceIdx < 0 || openBraceIdx >= n || s[openBraceIdx] != '{') return -1
+private fun skipJsonContainer(s: String, start: Int, limit: Int, openCh: Char, closeCh: Char): Int {
     var depth = 0
-    var inStr = false
-    var i = openBraceIdx
-    while (i < n) {
+    var i = start
+    while (i < limit) {
         val c = s[i]
-        if (inStr) {
-            if (c == '\\') {
-                i += 2
-                continue
-            }
-            if (c == '"') inStr = false
-        } else {
-            if (c == '"') inStr = true
-            else if (c == '{') depth++
-            else if (c == '}') {
-                depth--
-                if (depth == 0) return i
-            }
+        if (c == '"') {
+            i = skipJsonString(s, i, limit)
+            if (i < 0) return -1
+            continue
+        }
+        if (c == openCh) depth++
+        else if (c == closeCh) {
+            depth--
+            if (depth == 0) return i + 1
         }
         i++
     }
     return -1
 }
 
-// Extracts a direct string field inside the object following objectMarker (e.g. "delta":{...}).
-internal fun extractFastFieldInObject(payload: String, objectMarker: String, fieldMarker: String): String? {
-    val objKeyIdx = payload.indexOf(objectMarker)
-    if (objKeyIdx < 0) return null
-    var brace = objKeyIdx + objectMarker.length
+private fun skipJsonValue(s: String, start: Int, limit: Int): Int {
+    if (start >= limit) return -1
+    return when (s[start]) {
+        '"' -> skipJsonString(s, start, limit)
+        '{' -> skipJsonContainer(s, start, limit, '{', '}')
+        '[' -> skipJsonContainer(s, start, limit, '[', ']')
+        else -> {
+            var i = start
+            while (i < limit) {
+                val c = s[i]
+                if (c == ',' || c == '}' || c == ']' || c == ' ' || c == '\t' || c == '\r' || c == '\n') break
+                i++
+            }
+            if (i > start) i else -1
+        }
+    }
+}
+
+private fun skipRemainingArray(s: String, elemEnd: Int, limit: Int): Int {
+    var i = skipWs(s, elemEnd, limit)
+    while (i < limit) {
+        if (s[i] == ']') return i + 1
+        if (s[i] != ',') return -1
+        val next = skipWs(s, i + 1, limit)
+        val end = skipJsonValue(s, next, limit)
+        if (end < 0) return -1
+        i = skipWs(s, end, limit)
+    }
+    return -1
+}
+
+private fun keyEquals(s: String, keyStart: Int, keyEndQuote: Int, lit: String): Boolean =
+    (keyEndQuote - keyStart) == lit.length && s.regionMatches(keyStart, lit, 0, lit.length)
+
+private fun parseJsonStringValue(s: String, startQuote: Int, endQuoteExclusive: Int): String? {
+    val start = startQuote + 1
+    val end = endQuoteExclusive - 1
+    if (end < start) return null
+    var i = start
+    while (i < end) {
+        if (s[i] == '\\') return unescapeJsonSlice(s, start, end)
+        i++
+    }
+    return s.substring(start, end)
+}
+
+private const val FIELD_SKIP = -1
+private const val SCAN_ABORT = -2
+
+// Single-pass JSON object walker. onField returns >= 0 (after value), FIELD_SKIP (-1), or SCAN_ABORT (-2).
+// Returns index immediately after '}' on success, or SCAN_ABORT (-2) on malformed/abort.
+private inline fun scanObject(
+    s: String,
+    openBrace: Int,
+    limit: Int,
+    onField: (keyStart: Int, keyEndQuote: Int, valStart: Int) -> Int,
+): Int {
+    if (openBrace < 0 || openBrace >= limit || s[openBrace] != '{') return SCAN_ABORT
+    var i = skipWs(s, openBrace + 1, limit)
+    if (i < limit && s[i] == '}') return i + 1
+    while (i < limit) {
+        if (s[i] != '"') return SCAN_ABORT
+        val ks = i + 1
+        val keyAfter = skipJsonString(s, i, limit)
+        if (keyAfter < 0) return SCAN_ABORT
+        i = skipWs(s, keyAfter, limit)
+        if (i >= limit || s[i] != ':') return SCAN_ABORT
+        val vs = skipWs(s, i + 1, limit)
+        if (vs >= limit) return SCAN_ABORT
+        val consumed = onField(ks, keyAfter - 1, vs)
+        val valEnd = when {
+            consumed == SCAN_ABORT -> return SCAN_ABORT
+            consumed == FIELD_SKIP -> skipJsonValue(s, vs, limit)
+            else -> consumed
+        }
+        if (valEnd < 0) return SCAN_ABORT
+        i = skipWs(s, valEnd, limit)
+        if (i >= limit) return SCAN_ABORT
+        if (s[i] == '}') return i + 1
+        if (s[i] != ',') return SCAN_ABORT
+        i = skipWs(s, i + 1, limit)
+    }
+    return SCAN_ABORT
+}
+
+internal fun extractOpenAiFastContent(payload: String): String? {
     val n = payload.length
-    while (brace < n && (payload[brace] == ' ' || payload[brace] == '\t' || payload[brace] == '\r' || payload[brace] == '\n')) brace++
-    if (brace >= n || payload[brace] != '{') return null
-    val closeIdx = findObjectClose(payload, brace)
-    if (closeIdx < 0) return null
-    return extractFastJsonString(payload, fieldMarker, brace + 1, closeIdx)
+    val rootOpen = skipWs(payload, 0, n)
+    var content: String? = null
+    val rootEnd = scanObject(payload, rootOpen, n) { ks, ke, vs ->
+        if (!keyEquals(payload, ks, ke, "choices")) return@scanObject FIELD_SKIP
+        content = null
+        if (payload[vs] != '[') return@scanObject SCAN_ABORT
+        val c0 = skipWs(payload, vs + 1, n)
+        if (c0 >= n || payload[c0] != '{') return@scanObject SCAN_ABORT
+        val c0End = scanObject(payload, c0, n) { cks, cke, cvs ->
+            if (!keyEquals(payload, cks, cke, "delta")) return@scanObject FIELD_SKIP
+            content = null
+            if (payload[cvs] != '{') return@scanObject SCAN_ABORT
+            scanObject(payload, cvs, n) { dks, dke, dvs ->
+                if (!keyEquals(payload, dks, dke, "content")) return@scanObject FIELD_SKIP
+                val sEnd = skipJsonString(payload, dvs, n)
+                if (sEnd < 0) return@scanObject SCAN_ABORT
+                val text = parseJsonStringValue(payload, dvs, sEnd) ?: return@scanObject SCAN_ABORT
+                content = text
+                sEnd
+            }
+        }
+        if (c0End < 0) return@scanObject SCAN_ABORT
+        val arrEnd = skipRemainingArray(payload, c0End, n)
+        if (arrEnd < 0) SCAN_ABORT else arrEnd
+    }
+    return if (rootEnd >= 0 && skipWs(payload, rootEnd, n) == n) content else null
+}
+
+internal fun extractAnthropicFastText(payload: String): String? {
+    val n = payload.length
+    val rootOpen = skipWs(payload, 0, n)
+    var evTypeOk = false
+    var deltaTypeOk = false
+    var text: String? = null
+    val rootEnd = scanObject(payload, rootOpen, n) { ks, ke, vs ->
+        when {
+            keyEquals(payload, ks, ke, "type") -> {
+                val sEnd = skipJsonString(payload, vs, n)
+                if (sEnd < 0) return@scanObject SCAN_ABORT
+                evTypeOk = parseJsonStringValue(payload, vs, sEnd) == "content_block_delta"
+                sEnd
+            }
+            keyEquals(payload, ks, ke, "delta") -> {
+                deltaTypeOk = false
+                text = null
+                if (payload[vs] != '{') return@scanObject SCAN_ABORT
+                scanObject(payload, vs, n) { dks, dke, dvs ->
+                    when {
+                        keyEquals(payload, dks, dke, "type") -> {
+                            val sEnd = skipJsonString(payload, dvs, n)
+                            if (sEnd < 0) return@scanObject SCAN_ABORT
+                            deltaTypeOk = parseJsonStringValue(payload, dvs, sEnd) == "text_delta"
+                            sEnd
+                        }
+                        keyEquals(payload, dks, dke, "text") -> {
+                            val sEnd = skipJsonString(payload, dvs, n)
+                            if (sEnd < 0) return@scanObject SCAN_ABORT
+                            val parsed = parseJsonStringValue(payload, dvs, sEnd) ?: return@scanObject SCAN_ABORT
+                            text = parsed
+                            sEnd
+                        }
+                        else -> FIELD_SKIP
+                    }
+                }
+            }
+            else -> FIELD_SKIP
+        }
+    }
+    return if (rootEnd >= 0 && skipWs(payload, rootEnd, n) == n && evTypeOk && deltaTypeOk) text else null
+}
+
+internal fun extractGeminiFastText(payload: String): String? {
+    val n = payload.length
+    val rootOpen = skipWs(payload, 0, n)
+    var text: String? = null
+    val rootEnd = scanObject(payload, rootOpen, n) { ks, ke, vs ->
+        if (!keyEquals(payload, ks, ke, "candidates")) return@scanObject FIELD_SKIP
+        text = null
+        if (payload[vs] != '[') return@scanObject SCAN_ABORT
+        val c0 = skipWs(payload, vs + 1, n)
+        if (c0 >= n || payload[c0] != '{') return@scanObject SCAN_ABORT
+        val c0End = scanObject(payload, c0, n) { cks, cke, cvs ->
+            if (!keyEquals(payload, cks, cke, "content")) return@scanObject FIELD_SKIP
+            text = null
+            if (payload[cvs] != '{') return@scanObject SCAN_ABORT
+            scanObject(payload, cvs, n) { mks, mke, mvs ->
+                if (!keyEquals(payload, mks, mke, "parts")) return@scanObject FIELD_SKIP
+                text = null
+                if (payload[mvs] != '[') return@scanObject SCAN_ABORT
+                val p0 = skipWs(payload, mvs + 1, n)
+                if (p0 >= n || payload[p0] != '{') return@scanObject SCAN_ABORT
+                val p0End = scanObject(payload, p0, n) { pks, pke, pvs ->
+                    if (!keyEquals(payload, pks, pke, "text")) return@scanObject FIELD_SKIP
+                    val sEnd = skipJsonString(payload, pvs, n)
+                    if (sEnd < 0) return@scanObject SCAN_ABORT
+                    val parsed = parseJsonStringValue(payload, pvs, sEnd) ?: return@scanObject SCAN_ABORT
+                    text = parsed
+                    sEnd
+                }
+                if (p0End < 0) return@scanObject SCAN_ABORT
+                val arrEnd = skipWs(payload, p0End, n)
+                if (arrEnd >= n || payload[arrEnd] != ']') return@scanObject SCAN_ABORT
+                arrEnd + 1
+            }
+        }
+        if (c0End < 0) return@scanObject SCAN_ABORT
+        val arrEnd = skipRemainingArray(payload, c0End, n)
+        if (arrEnd < 0) SCAN_ABORT else arrEnd
+    }
+    return if (rootEnd >= 0 && skipWs(payload, rootEnd, n) == n) text else null
 }
 
 private fun unescapeJsonSlice(s: String, start: Int, end: Int): String? {
