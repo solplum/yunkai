@@ -10,7 +10,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// Architectural matte canvas layer with optional custom-theme backgroundLayer (solid / subtle_gradient / ambient_glow)
 @Composable
 fun WallpaperLayer(modifier: Modifier = Modifier) {
     val glass = LocalGlassScheme.current

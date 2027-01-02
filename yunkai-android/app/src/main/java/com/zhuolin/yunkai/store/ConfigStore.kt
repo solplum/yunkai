@@ -94,7 +94,6 @@ class ConfigStore(
         editStore { p -> p[K_THEME_MODE] = mode }
     }
 
-    // Active theme id: "default" (monochrome architectural base) or a saved custom theme slug
     val activeThemeIdFlow: Flow<String> = ctx.dataStore.data.map {
         it[K_ACTIVE_THEME_ID]?.takeIf { id -> id.isNotBlank() } ?: com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
     }
@@ -108,7 +107,6 @@ class ConfigStore(
         editStore { p -> p[K_ACTIVE_THEME_ID] = next }
     }
 
-    // Declarative custom themes (JSON array string, max 32 validated ThemeSpec entries)
     val customThemesJsonFlow: Flow<String> = ctx.dataStore.data.map { it[K_CUSTOM_THEMES_JSON] ?: "[]" }
 
     val customThemesFlow: Flow<List<com.zhuolin.yunkai.ui.theme.ThemeSpec>> =
@@ -124,7 +122,37 @@ class ConfigStore(
         editStore { p -> p[K_CUSTOM_THEMES_JSON] = encoded }
     }
 
-    // Reduced motion preference: system (default) | full | reduced
+    suspend fun updateCustomThemes(
+        transform: (List<com.zhuolin.yunkai.ui.theme.ThemeSpec>) -> List<com.zhuolin.yunkai.ui.theme.ThemeSpec>,
+    ): List<com.zhuolin.yunkai.ui.theme.ThemeSpec> {
+        var result: List<com.zhuolin.yunkai.ui.theme.ThemeSpec> = emptyList()
+        editStore { p ->
+            val current = com.zhuolin.yunkai.ui.theme.parseCustomThemesJson(p[K_CUSTOM_THEMES_JSON] ?: "[]")
+            val updated = transform(current).take(com.zhuolin.yunkai.ui.theme.MAX_CUSTOM_THEMES)
+            p[K_CUSTOM_THEMES_JSON] = com.zhuolin.yunkai.ui.theme.encodeCustomThemesJson(updated)
+            result = updated
+        }
+        return result
+    }
+
+    suspend fun deleteCustomThemeAndFallback(id: String): Boolean {
+        var resetToDefault = false
+        editStore { p ->
+            val current = com.zhuolin.yunkai.ui.theme.parseCustomThemesJson(p[K_CUSTOM_THEMES_JSON] ?: "[]")
+            val remaining = current.filterNot { it.id == id }
+            if (remaining.size != current.size) {
+                p[K_CUSTOM_THEMES_JSON] = com.zhuolin.yunkai.ui.theme.encodeCustomThemesJson(remaining)
+                val active = p[K_ACTIVE_THEME_ID]?.takeIf { it.isNotBlank() }
+                    ?: com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
+                if (active == id) {
+                    p[K_ACTIVE_THEME_ID] = com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
+                    resetToDefault = true
+                }
+            }
+        }
+        return resetToDefault
+    }
+
     val reduceMotionFlow: Flow<String> = ctx.dataStore.data.map { sanitizeReduceMotion(it[K_REDUCE_MOTION]) }
 
     suspend fun getReduceMotion(): String = sanitizeReduceMotion(ctx.dataStore.data.first()[K_REDUCE_MOTION])

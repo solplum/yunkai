@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,38 +48,39 @@ internal fun AppearanceThemeCard(
 ) {
     val glass = LocalGlassScheme.current
     val baseScheme = if (effectiveDark) DarkGlass else LightGlass
-    val options = buildList {
-        add(
-            PlanPickerOption(
-                value = DEFAULT_THEME_ID,
-                title = "极简基座",
-                subtitle = if (effectiveDark) "高级黑 · 哑光单色" else "高级白 · 哑光单色",
-                swatchBg = baseScheme.paperBase,
-                swatchCard = baseScheme.glassBg,
-                swatchAccent = baseScheme.accent,
-                swatchText = baseScheme.textHi,
-            ),
-        )
-        for (spec in customThemes) {
-            val derived = deriveGlassScheme(spec).scheme
+    val options = remember(customThemes, effectiveDark) {
+        buildList {
             add(
                 PlanPickerOption(
-                    value = spec.id,
-                    title = spec.label,
-                    subtitle = "${if (derived.isDark) "深色" else "浅色"} · ${spec.id}",
-                    swatchBg = derived.paperBase,
-                    swatchCard = derived.glassBg,
-                    swatchAccent = derived.accent,
-                    swatchText = derived.textHi,
+                    value = DEFAULT_THEME_ID,
+                    title = "极简基座",
+                    subtitle = if (effectiveDark) "高级黑 · 哑光单色" else "高级白 · 哑光单色",
+                    swatchBg = baseScheme.paperBase,
+                    swatchCard = baseScheme.glassBg,
+                    swatchAccent = baseScheme.accent,
+                    swatchText = baseScheme.textHi,
                 ),
             )
+            for (spec in customThemes) {
+                val derived = deriveGlassScheme(spec).scheme
+                add(
+                    PlanPickerOption(
+                        value = spec.id,
+                        title = spec.label,
+                        subtitle = "${if (derived.isDark) "深色" else "浅色"} · ${spec.id}",
+                        swatchBg = derived.paperBase,
+                        swatchCard = derived.glassBg,
+                        swatchAccent = derived.accent,
+                        swatchText = derived.textHi,
+                    ),
+                )
+            }
         }
     }
 
     GlassCard {
         Text("外观与动效", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = glass.textHi)
 
-        // Type-1: Architectural Monochrome base mode
         FieldLabel("明暗模式")
         LeafTabs(
             options = listOf(
@@ -90,7 +92,6 @@ internal fun AppearanceThemeCard(
             onSelect = onPickThemeMode,
         )
 
-        // Type-2: Declarative Custom Theme picker (default base + saved @theme specs)
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             FieldLabel("主题方案")
             androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))

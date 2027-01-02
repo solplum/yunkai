@@ -95,7 +95,6 @@ internal fun JumpToBottomButton(listState: LazyListState, scope: CoroutineScope)
     }
 }
 
-// 2-bar -> × morphing drawer handle anchored beside the history drawer edge
 @Composable
 internal fun DrawerHandle(
     vm: ChatViewModel,

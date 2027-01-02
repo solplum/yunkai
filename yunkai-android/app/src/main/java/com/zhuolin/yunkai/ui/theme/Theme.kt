@@ -38,6 +38,40 @@ val SoraFontFamily = FontFamily(
     Font(R.font.sora, FontWeight.Bold),
 )
 
+// Leave TextStyle color unspecified so Material 3 LocalContentColor governs Buttons, TextButtons, and placeholders
+private val YunkaiTypography = Typography(
+    titleLarge = TextStyle(
+        fontFamily = SoraFontFamily,
+        fontSize = 24.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.5).sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = SoraFontFamily,
+        fontSize = 19.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = (-0.3).sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = SoraFontFamily,
+        fontSize = 15.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = SoraFontFamily,
+        fontSize = 14.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = SoraFontFamily,
+        fontSize = 12.sp,
+        fontFeatureSettings = "tnum",
+    ),
+    labelSmall = TextStyle(
+        fontFamily = SoraFontFamily,
+        fontSize = 11.sp,
+        fontFeatureSettings = "tnum",
+    ),
+)
+
 @Composable
 fun YunkaiTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -69,46 +103,11 @@ fun YunkaiTheme(
             error = glass.errorAccent,
         )
     }
-    // Leave TextStyle color unspecified so Material 3 LocalContentColor governs Buttons, TextButtons, and placeholders
-    val typography = remember(glass) {
-        Typography(
-            titleLarge = TextStyle(
-                fontFamily = SoraFontFamily,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-            ),
-            titleMedium = TextStyle(
-                fontFamily = SoraFontFamily,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = (-0.3).sp,
-            ),
-            bodyLarge = TextStyle(
-                fontFamily = SoraFontFamily,
-                fontSize = 15.sp,
-            ),
-            bodyMedium = TextStyle(
-                fontFamily = SoraFontFamily,
-                fontSize = 14.sp,
-            ),
-            bodySmall = TextStyle(
-                fontFamily = SoraFontFamily,
-                fontSize = 12.sp,
-                fontFeatureSettings = "tnum",
-            ),
-            labelSmall = TextStyle(
-                fontFamily = SoraFontFamily,
-                fontSize = 11.sp,
-                fontFeatureSettings = "tnum",
-            ),
-        )
-    }
     CompositionLocalProvider(
         LocalGlassScheme provides glass,
         LocalReducedMotion provides reducedMotion,
     ) {
-        MaterialTheme(colorScheme = colors, typography = typography) {
+        MaterialTheme(colorScheme = colors, typography = YunkaiTypography) {
             CompositionLocalProvider(LocalContentColor provides glass.textHi, content = content)
         }
     }

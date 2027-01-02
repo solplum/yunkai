@@ -1,16 +1,14 @@
 package com.zhuolin.yunkai.service.tools
 
 import com.zhuolin.yunkai.store.ConfigStore
-import com.zhuolin.yunkai.ui.theme.BG_LAYER_SOLID
-import com.zhuolin.yunkai.ui.theme.BackgroundLayer
 import com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
 import com.zhuolin.yunkai.ui.theme.MAX_CUSTOM_THEMES
-import com.zhuolin.yunkai.ui.theme.ThemeOverrides
-import com.zhuolin.yunkai.ui.theme.ThemeSeeds
+import com.zhuolin.yunkai.ui.theme.MAX_THEME_JSON_BYTES
 import com.zhuolin.yunkai.ui.theme.ThemeSpec
 import com.zhuolin.yunkai.ui.theme.deriveGlassScheme
 import com.zhuolin.yunkai.ui.theme.parseThemeSpecJson
-import com.zhuolin.yunkai.ui.theme.validateAndNormalizeTheme
+import com.zhuolin.yunkai.ui.theme.parseThemeSpecObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,23 +17,22 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-// Thin storage contract so theme tools can be exercised in pure JVM contract tests.
 interface ThemeStoreAdapter {
     suspend fun getActiveThemeId(): String
     suspend fun setActiveThemeId(id: String)
     suspend fun getCustomThemes(): List<ThemeSpec>
-    suspend fun setCustomThemes(themes: List<ThemeSpec>)
+    suspend fun updateCustomThemes(transform: (List<ThemeSpec>) -> List<ThemeSpec>): List<ThemeSpec>
 }
 
 private class ConfigStoreThemeAdapter(private val store: ConfigStore) : ThemeStoreAdapter {
     override suspend fun getActiveThemeId(): String = store.getActiveThemeId()
     override suspend fun setActiveThemeId(id: String) = store.setActiveThemeId(id)
     override suspend fun getCustomThemes(): List<ThemeSpec> = store.getCustomThemes()
-    override suspend fun setCustomThemes(themes: List<ThemeSpec>) = store.setCustomThemes(themes)
+    override suspend fun updateCustomThemes(transform: (List<ThemeSpec>) -> List<ThemeSpec>): List<ThemeSpec> =
+        store.updateCustomThemes(transform)
 }
 
 private val toolJson = Json { ignoreUnknownKeys = true }
@@ -46,10 +43,16 @@ private fun JsonObject.str(key: String): String =
 private fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
     (this[key] as? JsonPrimitive)?.booleanOrNull ?: default
 
-private fun JsonObject.flt(key: String): Float =
-    (this[key] as? JsonPrimitive)?.doubleOrNull?.toFloat() ?: 0f
-
 private fun errJson(msg: String): String = buildJsonObject { put("error", msg) }.toString()
+
+private suspend inline fun runThemeTool(fallback: String, block: () -> String): String =
+    try {
+        block()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: Exception) {
+        errJson(e.message ?: fallback)
+    }
 
 fun createThemeTools(store: ConfigStore): List<AgentTool> =
     createThemeTools(ConfigStoreThemeAdapter(store))
@@ -67,7 +70,7 @@ private class ListThemesTool(private val store: ThemeStoreAdapter) : AgentTool()
     override val description = "列出当前生效的主题 ID、内置基座（default）以及已保存的自定义主题列表。"
     override val parametersJson = """{"type":"object","properties":{}}"""
 
-    override suspend fun execute(argsJson: String): String = runCatching {
+    override suspend fun execute(argsJson: String): String = runThemeTool("读取主题列表失败") {
         val activeId = store.getActiveThemeId()
         val customs = store.getCustomThemes()
         buildJsonObject {
@@ -91,7 +94,7 @@ private class ListThemesTool(private val store: ThemeStoreAdapter) : AgentTool()
                 }
             })
         }.toString()
-    }.getOrElse { errJson(it.message ?: "读取主题列表失败") }
+    }
 }
 
 private class SaveThemeTool(private val store: ThemeStoreAdapter) : AgentTool() {
@@ -139,57 +142,34 @@ private class SaveThemeTool(private val store: ThemeStoreAdapter) : AgentTool() 
         }
     }"""
 
-    override suspend fun execute(argsJson: String): String = runCatching {
+    override suspend fun execute(argsJson: String): String = runThemeTool("保存主题失败") {
+        if (argsJson.toByteArray(Charsets.UTF_8).size > MAX_THEME_JSON_BYTES) {
+            return@runThemeTool errJson("主题参数超过大小上限（${MAX_THEME_JSON_BYTES} 字节）")
+        }
         val obj = toolJson.parseToJsonElement(argsJson).jsonObject
         val apply = obj.bool("apply", default = false)
         val rawWrapper = obj.str("theme_json")
         val spec = if (rawWrapper.isNotEmpty()) {
             parseThemeSpecJson(rawWrapper).getOrThrow()
         } else {
-            val seedsObj = (obj["seeds"] as? JsonObject) ?: JsonObject(emptyMap())
-            val ovObj = (obj["overrides"] as? JsonObject) ?: JsonObject(emptyMap())
-            val layerObj = (obj["backgroundLayer"] as? JsonObject) ?: JsonObject(emptyMap())
-            fun pickOv(k: String) = ovObj.str(k).ifEmpty { seedsObj.str(k) }
-            val candidate = ThemeSpec(
-                id = obj.str("id"),
-                label = obj.str("label"),
-                mode = obj.str("mode").ifEmpty { "dark" },
-                seeds = ThemeSeeds(
-                    background = seedsObj.str("background").ifEmpty { obj.str("background") },
-                    foreground = seedsObj.str("foreground").ifEmpty { obj.str("foreground") },
-                    primary = seedsObj.str("primary").ifEmpty { obj.str("primary") },
-                    primaryForeground = seedsObj.str("primaryForeground").ifEmpty { obj.str("primaryForeground") },
-                    codeForeground = seedsObj.str("codeForeground").ifEmpty { obj.str("codeForeground") },
-                ),
-                overrides = ThemeOverrides(
-                    card = pickOv("card"),
-                    sidebar = pickOv("sidebar"),
-                    border = pickOv("border"),
-                    cardBorder = pickOv("cardBorder"),
-                    success = pickOv("success"),
-                    warning = pickOv("warning"),
-                    error = pickOv("error"),
-                ),
-                backgroundLayer = BackgroundLayer(
-                    kind = layerObj.str("kind").ifEmpty { BG_LAYER_SOLID },
-                    secondaryColor = layerObj.str("secondaryColor"),
-                    opacity = layerObj.flt("opacity"),
-                ),
-            )
-            validateAndNormalizeTheme(candidate).getOrThrow()
+            parseThemeSpecObject(obj).getOrThrow()
         }
 
-        val current = store.getCustomThemes().toMutableList()
-        val existingIdx = current.indexOfFirst { it.id == spec.id }
-        if (existingIdx >= 0) {
-            current[existingIdx] = spec
-        } else {
-            if (current.size >= MAX_CUSTOM_THEMES) {
-                return@runCatching errJson("自定义主题数量已达上限（$MAX_CUSTOM_THEMES），请先删除不常用的主题")
+        var overflow = false
+        store.updateCustomThemes { current ->
+            val existingIdx = current.indexOfFirst { it.id == spec.id }
+            if (existingIdx >= 0) {
+                current.toMutableList().apply { this[existingIdx] = spec }
+            } else if (current.size >= MAX_CUSTOM_THEMES) {
+                overflow = true
+                current
+            } else {
+                current + spec
             }
-            current.add(spec)
         }
-        store.setCustomThemes(current)
+        if (overflow) {
+            return@runThemeTool errJson("自定义主题数量已达上限（$MAX_CUSTOM_THEMES），请先删除不常用的主题")
+        }
 
         val currentActive = store.getActiveThemeId()
         val applied = apply || currentActive == spec.id
@@ -207,7 +187,7 @@ private class SaveThemeTool(private val store: ThemeStoreAdapter) : AgentTool() 
             put("contrastPrimary", derived.contrastPrimary)
             put("adjustments", JsonArray(derived.adjustments.map { JsonPrimitive(it) }))
         }.toString()
-    }.getOrElse { errJson(it.message ?: "保存主题失败") }
+    }
 }
 
 private class ApplyThemeTool(private val store: ThemeStoreAdapter) : AgentTool() {
@@ -219,20 +199,20 @@ private class ApplyThemeTool(private val store: ThemeStoreAdapter) : AgentTool()
         "required": ["id"]
     }"""
 
-    override suspend fun execute(argsJson: String): String = runCatching {
+    override suspend fun execute(argsJson: String): String = runThemeTool("应用主题失败") {
         val obj = toolJson.parseToJsonElement(argsJson).jsonObject
         val id = obj.str("id")
-        if (id.isEmpty()) return@runCatching errJson("缺少 id 参数")
+        if (id.isEmpty()) return@runThemeTool errJson("缺少 id 参数")
         if (id == DEFAULT_THEME_ID) {
             store.setActiveThemeId(DEFAULT_THEME_ID)
-            return@runCatching buildJsonObject {
+            return@runThemeTool buildJsonObject {
                 put("ok", true)
                 put("activeThemeId", DEFAULT_THEME_ID)
                 put("label", "极简基座")
             }.toString()
         }
         val match = store.getCustomThemes().firstOrNull { it.id == id }
-            ?: return@runCatching errJson("未找到主题：$id")
+            ?: return@runThemeTool errJson("未找到主题：$id")
         store.setActiveThemeId(match.id)
         buildJsonObject {
             put("ok", true)
@@ -240,7 +220,7 @@ private class ApplyThemeTool(private val store: ThemeStoreAdapter) : AgentTool()
             put("label", match.label)
             put("mode", match.mode)
         }.toString()
-    }.getOrElse { errJson(it.message ?: "应用主题失败") }
+    }
 }
 
 private class DeleteThemeTool(private val store: ThemeStoreAdapter) : AgentTool() {
@@ -252,17 +232,20 @@ private class DeleteThemeTool(private val store: ThemeStoreAdapter) : AgentTool(
         "required": ["id"]
     }"""
 
-    override suspend fun execute(argsJson: String): String = runCatching {
+    override suspend fun execute(argsJson: String): String = runThemeTool("删除主题失败") {
         val obj = toolJson.parseToJsonElement(argsJson).jsonObject
         val id = obj.str("id")
-        if (id.isEmpty()) return@runCatching errJson("缺少 id 参数")
-        if (id == DEFAULT_THEME_ID) return@runCatching errJson("内置基座 default 不可删除")
-        val current = store.getCustomThemes()
-        val remaining = current.filterNot { it.id == id }
-        if (remaining.size == current.size) {
-            return@runCatching errJson("未找到主题：$id")
+        if (id.isEmpty()) return@runThemeTool errJson("缺少 id 参数")
+        if (id == DEFAULT_THEME_ID) return@runThemeTool errJson("内置基座 default 不可删除")
+        var deleted = false
+        store.updateCustomThemes { current ->
+            val remaining = current.filterNot { it.id == id }
+            deleted = remaining.size != current.size
+            remaining
         }
-        store.setCustomThemes(remaining)
+        if (!deleted) {
+            return@runThemeTool errJson("未找到主题：$id")
+        }
         val resetToDefault = store.getActiveThemeId() == id
         if (resetToDefault) {
             store.setActiveThemeId(DEFAULT_THEME_ID)
@@ -273,7 +256,7 @@ private class DeleteThemeTool(private val store: ThemeStoreAdapter) : AgentTool(
             put("activeThemeId", if (resetToDefault) DEFAULT_THEME_ID else store.getActiveThemeId())
             put("resetToDefault", resetToDefault)
         }.toString()
-    }.getOrElse { errJson(it.message ?: "删除主题失败") }
+    }
 }
 
 private class ResetThemeTool(private val store: ThemeStoreAdapter) : AgentTool() {
@@ -281,11 +264,11 @@ private class ResetThemeTool(private val store: ThemeStoreAdapter) : AgentTool()
     override val description = "一键恢复默认内置建筑级黑白基座（default）。"
     override val parametersJson = """{"type":"object","properties":{}}"""
 
-    override suspend fun execute(argsJson: String): String = runCatching {
+    override suspend fun execute(argsJson: String): String = runThemeTool("重置主题失败") {
         store.setActiveThemeId(DEFAULT_THEME_ID)
         buildJsonObject {
             put("ok", true)
             put("activeThemeId", DEFAULT_THEME_ID)
         }.toString()
-    }.getOrElse { errJson(it.message ?: "重置主题失败") }
+    }
 }

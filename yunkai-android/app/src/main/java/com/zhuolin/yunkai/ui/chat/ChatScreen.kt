@@ -198,8 +198,8 @@ fun ChatScreen(embedded: Boolean = false, onOpenSettings: () -> Unit, onOpenCanv
                                     },
                                     // Do not clear activeActionMsg immediately so CopyMorphButton completes its morph
                                     onCopy = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("msg", m.content))
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("msg", m.content))
                                         toastState.show("已复制")
                                     },
                                     onCopyDone = {

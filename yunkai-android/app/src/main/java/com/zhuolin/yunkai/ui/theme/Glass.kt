@@ -7,7 +7,6 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
 
-// Architectural monochrome matte color tokens + optional declarative background layer
 @Immutable
 data class GlassScheme(
     val id: String = DEFAULT_THEME_ID,
@@ -44,7 +43,6 @@ const val BG_LAYER_SOLID = "solid"
 const val BG_LAYER_SUBTLE_GRADIENT = "subtle_gradient"
 const val BG_LAYER_AMBIENT_GLOW = "ambient_glow"
 
-// Built-in architectural Light base ("高级白")
 val LightGlass = GlassScheme(
     id = DEFAULT_THEME_ID,
     isDark = false,
@@ -72,7 +70,6 @@ val LightGlass = GlassScheme(
     errorAccent = Color(0xFFDC2626),
 )
 
-// Built-in architectural Dark base ("高级黑")
 val DarkGlass = GlassScheme(
     id = DEFAULT_THEME_ID,
     isDark = true,
@@ -129,13 +126,10 @@ fun rubberBand(value: Float, min: Float, max: Float, limit: Float = 28f): Float 
 }
 
 object GlassTokens {
-    const val BLUR_CARD_DP = 24
-    const val BLUR_DOCK_DP = 28
     const val R_CARD = 20
     const val R_BUBBLE = 20
     const val R_TIGHT = 5
     const val BORDER_W = 0.75f
-    const val RISE_MS = 640
 
     const val MS_PRESS = 50
     const val MS_RETURN = 140
@@ -146,7 +140,6 @@ object GlassTokens {
 
     val EASE = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
     val EASE_PRESS = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
-    val EASE_SPRING = CubicBezierEasing(0.3f, 1.45f, 0.5f, 1f)
 
     fun <T> crystalSpring() = spring<T>(dampingRatio = 0.78f, stiffness = 460f)
     fun <T> fluidSpring() = spring<T>(dampingRatio = 0.74f, stiffness = 340f)
