@@ -1,19 +1,19 @@
-// 会话侧抽屉：会话列表（点击进入/长按删除）。
-// 纯展示组件：数据由 Chat 传入，动作经回调上抛（含 onClose），自身不持有路由/DB 逻辑
 import { Conv } from '../model/Types';
 import { ThemeTokens } from '../theme/ThemeTokens';
-import { SkinScheme, CLEAR_LIGHT } from '../theme/Schemes';
+import { SkinScheme, ARCHITECTURAL_LIGHT } from '../theme/Schemes';
+import { VectorGearBtn } from './components/MicroWidgets';
 
 @Component
 export struct HistoryDrawer {
   @StorageProp('statusBarH') statusBarH: number = 0;
-  @StorageProp('scheme') scheme: SkinScheme = CLEAR_LIGHT;
+  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   convs: Conv[] = [];
+  activeConvId: number = -1;
   onClose: () => void = (): void => {};
   onNewConversation: () => void = (): void => {};
   onOpenSettings: () => void = (): void => {};
-  onOpenConversation: (id: number) => void = (id: number): void => {};
-  onDeleteConversation: (c: Conv) => void = (c: Conv): void => {};
+  onOpenConversation: (id: number) => void = (_id: number): void => {};
+  onDeleteConversation: (c: Conv) => void = (_c: Conv): void => {};
 
   private timeLabel(ts: number): string {
     const d = new Date(ts);
@@ -27,89 +27,95 @@ export struct HistoryDrawer {
 
   build() {
     Column() {
-      // 双层同色叠加：玻璃提实（遮罩+玻璃组合），保留一点透感
       Column() {
-      // 标题行让位 58 给常驻 ☰（☰ 不属于抽屉，全 app 只此一颗）
-      Stack({ alignContent: Alignment.TopStart }) {
-      Row({ space: 10 }) {
-        Text('会话')
-          .fontSize(18)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.scheme.textHi)
-          .fontFamily('Sora, HarmonyOS Sans')
-          .layoutWeight(1)
-        // ✕ 已删——拉头 ☰ 即开关
-        Button('⚙')
-          .width(34)
-          .height(34)
-          .fontSize(16)
-          .fontColor(this.scheme.accent)
-          .backgroundColor(this.scheme.glassBg)
-          .backdropBlur(20)
-          .borderRadius(17)
-          .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-          .padding(0)
-          .onClick(() => { this.onOpenSettings(); })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .hitTestBehavior(HitTestMode.Transparent)
-      .padding({ left: 58, right: 40, top: this.statusBarH + 16, bottom: 16 })
-      }
-      .width('100%')
-
-      Row({ space: 10 }) {
-        Button('＋ 新对话')
-          .fontSize(14)
-          .height(34)
-          .fontColor('#FFFFFF')
-          .backgroundColor(this.scheme.accent)
-          .borderRadius(999)
-          .layoutWeight(1)
-          .onClick(() => { this.onNewConversation(); })
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, bottom: 10 })
-
-      if (this.convs.length === 0) {
-        Text('暂无会话').fontSize(14).fontColor(this.scheme.textLow).padding(16)
-      } else {
-        List({ space: 8 }) {
-          ForEach(this.convs, (c: Conv) => {
-            ListItem() {
-              Column({ space: 4 }) {
-                Text(c.title)
-                  .fontSize(15)
-                  .fontColor(this.scheme.textHi)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                Text(this.timeLabel(c.updatedAt))
-                  .fontSize(12)
-                  .fontColor(this.scheme.textLow)
-                  .width('100%')
-              }
-              .alignItems(HorizontalAlign.Start)
-              .padding(12)
-              .borderRadius(16)
-              .backgroundColor(this.scheme.glassBg)
-              .backdropBlur(ThemeTokens.BLUR_CARD)
-              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-              .width('100%')
-              .onClick(() => { this.onOpenConversation(c.id); })
-              .gesture(
-                LongPressGesture()
-                  .onAction(() => { this.onDeleteConversation(c); })
-              )
-            }
-          }, (c: Conv) => `${c.id}_${c.updatedAt}`)
+        Stack({ alignContent: Alignment.TopStart }) {
+          Row({ space: 10 }) {
+            Text('会话')
+              .fontSize(18)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.scheme.textHi)
+              .fontFamily(ThemeTokens.FONT_SORA)
+              .layoutWeight(1)
+            VectorGearBtn({
+              onTap: (): void => { this.onOpenSettings(); }
+            })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .hitTestBehavior(HitTestMode.Transparent)
+          .padding({ left: 20, right: 20, top: this.statusBarH + 16, bottom: 16 })
         }
-        .layoutWeight(1)
         .width('100%')
-        .padding({ left: 12, right: 12 })
-      }
+
+        Row({ space: 10 }) {
+          Button('＋ 新对话')
+            .fontSize(14)
+            .height(36)
+            .fontColor(this.scheme.onAccent)
+            .backgroundColor(this.scheme.accent)
+            .borderRadius(999)
+            .layoutWeight(1)
+            .onClick(() => { this.onNewConversation(); })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: 12 })
+
+        if (this.convs.length === 0) {
+          Text('暂无会话')
+            .fontSize(14)
+            .fontColor(this.scheme.textLow)
+            .padding(16)
+        } else {
+          List({ space: 8 }) {
+            ForEach(this.convs, (c: Conv) => {
+              ListItem() {
+                Row({ space: 10 }) {
+                  Column()
+                    .width(2.5)
+                    .height(c.id === this.activeConvId ? 28 : 0)
+                    .borderRadius(2)
+                    .backgroundColor(this.scheme.accent)
+                  Column({ space: 4 }) {
+                    Text(c.title)
+                      .fontSize(14.5)
+                      .fontWeight(c.id === this.activeConvId ? FontWeight.Medium : FontWeight.Normal)
+                      .fontColor(this.scheme.textHi)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(this.timeLabel(c.updatedAt))
+                      .fontSize(11.5)
+                      .fontColor(this.scheme.textLow)
+                      .fontFeature('"tnum" 1')
+                      .width('100%')
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                }
+                .alignItems(VerticalAlign.Center)
+                .padding({ left: c.id === this.activeConvId ? 8 : 12, right: 12, top: 11, bottom: 11 })
+                .borderRadius(14)
+                .backgroundColor(c.id === this.activeConvId ? this.scheme.accentSoft : this.scheme.glassBg)
+                .border({
+                  width: ThemeTokens.BORDER_W,
+                  color: c.id === this.activeConvId ? this.scheme.glassBorderTop : this.scheme.glassBorderSubtle
+                })
+                .width('100%')
+                .onClick(() => { this.onOpenConversation(c.id); })
+                .gesture(
+                  LongPressGesture()
+                    .onAction(() => { this.onDeleteConversation(c); })
+                )
+              }
+            }, (c: Conv) => `${c.id}_${c.updatedAt}`)
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .padding({ left: 12, right: 12 })
+        }
       }
       .width('100%')
+      .height('100%')
       .backgroundColor(this.scheme.glassBgStrong)
       .alignItems(HorizontalAlign.Start)
     }
@@ -118,7 +124,7 @@ export struct HistoryDrawer {
     .backgroundColor(this.scheme.glassBgStrong)
     .backdropBlur(ThemeTokens.BLUR_DOCK)
     .border({ width: { right: ThemeTokens.BORDER_W }, color: this.scheme.glassBorder })
-    .shadow({ radius: 40, color: '#33000000', offsetX: 8, offsetY: 0 })
+    .shadow({ radius: 18, color: '#1A000000', offsetX: 4, offsetY: 0 })
     .alignItems(HorizontalAlign.Start)
   }
 }

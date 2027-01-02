@@ -1,21 +1,22 @@
-// 技能库页：技能列表（内置标记）+ 新建表单 + 粘贴导入 + 长按删除（非内置）。
-// 玻璃化风格与 Settings 一致：壁纸底 + 白玻璃卡 + accent 主按钮（明暗跟随 token）。
-import { router, promptAction } from '@kit.ArkUI';
+import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { AgentSkill } from '../model/Types';
 import { SkillRepo } from '../store/SkillRepo';
 import { SkillImporter } from '../service/SkillImporter';
 import { ThemeTokens } from '../theme/ThemeTokens';
-import { SkinScheme, CLEAR_LIGHT } from '../theme/Schemes';
+import { SkinScheme, ARCHITECTURAL_LIGHT } from '../theme/Schemes';
+import { showFluentToast } from '../common/ThemeMode';
 import { WallpaperLayer } from '../common/WallpaperLayer';
+import { FluentAccordion, StrokeChecklistBadge } from './components/ChatWidgets';
+import { FluentToastHost } from './components/ControlWidgets';
 
 @Entry
 @Component
 struct SkillManage {
   @StorageProp('statusBarH') statusBarH: number = 0;
-  @StorageProp('scheme') scheme: SkinScheme = CLEAR_LIGHT;
+  @StorageProp('navBarH') navBarH: number = 0;
+  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @State skills: AgentSkill[] = [];
-  // 表单模式：none=纯列表；create=新建；import=粘贴导入（两种表单互斥）
   @State mode: string = 'none';
   @State formName: string = '';
   @State formDesc: string = '';
@@ -31,7 +32,7 @@ struct SkillManage {
   }
 
   private toast(msg: string): void {
-    promptAction.showToast({ message: msg, duration: 2500 });
+    showFluentToast(msg);
   }
 
   private async refresh(): Promise<void> {
@@ -99,16 +100,15 @@ struct SkillManage {
     await this.refresh();
   }
 
-  // 长按卡片：内置技能不响应，仅自建技能弹删除确认
   private confirmDelete(skill: AgentSkill): void {
     if (skill.builtin) { return; }
     AlertDialog.show({
       title: '删除技能',
       message: `确定删除「${skill.name}」吗？`,
-      primaryButton: { value: '取消', action: () => { } },
+      primaryButton: { value: '取消', action: () => {} },
       secondaryButton: {
         value: '删除',
-        fontColor: '#FF453A',
+        fontColor: this.scheme.errorAccent,
         action: () => { this.doDelete(skill.id); }
       }
     });
@@ -127,11 +127,10 @@ struct SkillManage {
   }
 
   build() {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
       WallpaperLayer()
 
       Column() {
-        // ===== 顶部：返回玻璃圆钮 + 标题（避让状态栏） =====
         Row({ space: 12 }) {
           Button('‹')
             .width(34)
@@ -139,7 +138,6 @@ struct SkillManage {
             .fontSize(18)
             .fontColor(this.scheme.textHi)
             .backgroundColor(this.scheme.glassBg)
-            .backdropBlur(20)
             .borderRadius(17)
             .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
             .padding(0)
@@ -148,14 +146,13 @@ struct SkillManage {
             .fontSize(24)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.scheme.textHi)
-            .fontFamily('Sora, HarmonyOS Sans')
+            .fontFamily(ThemeTokens.FONT_SORA)
           Blank()
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        .margin({ top: this.statusBarH + 12, bottom: 6 })
+        .margin({ top: this.statusBarH + 12, bottom: 8 })
 
-        // ===== 列表区 =====
         Column() {
           if (this.skills.length === 0) {
             Column({ space: 10 }) {
@@ -171,8 +168,12 @@ struct SkillManage {
             List({ space: 12 }) {
               ForEach(this.skills, (skill: AgentSkill) => {
                 ListItem() {
-                  Column({ space: 6 }) {
+                  Column({ space: 8 }) {
                     Row({ space: 8 }) {
+                      StrokeChecklistBadge({
+                        completed: skill.status === 'active',
+                        active: skill.status === 'pending'
+                      })
                       Text(skill.name)
                         .fontSize(16)
                         .fontWeight(FontWeight.Bold)
@@ -183,9 +184,9 @@ struct SkillManage {
                       if (skill.builtin) {
                         Text('内置')
                           .fontSize(11)
-                          .fontColor(this.scheme.accent)
+                          .fontColor(this.scheme.textHi)
                           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                          .backgroundColor(this.scheme.glassBgStrong)
+                          .backgroundColor(this.scheme.glassRail)
                           .borderRadius(9)
                       }
                       if (skill.source === 'distilled') {
@@ -193,15 +194,15 @@ struct SkillManage {
                           .fontSize(11)
                           .fontColor(this.scheme.textMid)
                           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                          .backgroundColor(this.scheme.glassBgStrong)
+                          .backgroundColor(this.scheme.glassRail)
                           .borderRadius(9)
                       }
                       if (skill.status === 'pending') {
                         Text('待审核')
                           .fontSize(11)
-                          .fontColor('#B45309')
+                          .fontColor(this.scheme.warnAccent)
                           .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                          .backgroundColor('#FEF3C7')
+                          .backgroundColor(this.scheme.accentSoft)
                           .borderRadius(9)
                       }
                     }
@@ -215,30 +216,30 @@ struct SkillManage {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .width('100%')
 
+                    if (skill.targetBundle !== '') {
+                      Text(`目标应用: ${skill.targetBundle}`)
+                        .fontSize(11.5)
+                        .fontColor(this.scheme.accent)
+                        .width('100%')
+                    }
+
+                    if (skill.content.trim() !== '') {
+                      FluentAccordion({
+                        title: '查看说明书',
+                        bodyText: skill.content.trim().length > 600
+                          ? skill.content.trim().substring(0, 600) + '…'
+                          : skill.content.trim(),
+                        initiallyExpanded: skill.status === 'pending'
+                      })
+                    }
+
                     if (skill.status === 'pending') {
-                      if (skill.targetBundle !== '') {
-                        Text(`目标应用: ${skill.targetBundle}`)
-                          .fontSize(11.5)
-                          .fontColor(this.scheme.accent)
-                          .width('100%')
-                      }
-                      if (skill.content.trim() !== '') {
-                        Text(skill.content.trim())
-                          .fontSize(11.5)
-                          .fontColor(this.scheme.textMid)
-                          .maxLines(5)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .padding(8)
-                          .backgroundColor(this.scheme.glassBgStrong)
-                          .borderRadius(10)
-                          .width('100%')
-                      }
                       Row({ space: 8 }) {
                         Button('通过启用')
                           .fontSize(12)
                           .height(28)
                           .padding({ left: 12, right: 12 })
-                          .fontColor('#FFFFFF')
+                          .fontColor(this.scheme.onAccent)
                           .backgroundColor(this.scheme.accent)
                           .borderRadius(14)
                           .onClick(() => { this.approvePending(skill.id); })
@@ -246,26 +247,34 @@ struct SkillManage {
                           .fontSize(12)
                           .height(28)
                           .padding({ left: 12, right: 12 })
-                          .fontColor('#FF453A')
+                          .fontColor(this.scheme.errorAccent)
                           .backgroundColor(this.scheme.glassBgStrong)
                           .borderRadius(14)
+                          .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
                           .onClick(() => { this.doDelete(skill.id); })
                       }
                       .width('100%')
-                      .padding({ top: 4 })
+                      .padding({ top: 2 })
                     }
                   }
                   .alignItems(HorizontalAlign.Start)
                   .padding(14)
                   .borderRadius(16)
                   .backgroundColor(this.scheme.glassBg)
-                  .backdropBlur(ThemeTokens.BLUR_CARD)
-                  .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-                  .shadow({ radius: 16, color: '#33000000', offsetY: 6 })
+                  .border({
+                    width: ThemeTokens.BORDER_W,
+                    color: {
+                      top: this.scheme.glassBorderTop,
+                      left: this.scheme.glassBorder,
+                      right: this.scheme.glassBorder,
+                      bottom: this.scheme.glassBorderSubtle
+                    }
+                  })
+                  .shadow({ radius: 16, color: '#1F000000', offsetY: 5 })
                   .width('100%')
                   .gesture(LongPressGesture().onAction(() => { this.confirmDelete(skill); }))
                 }
-              }, (skill: AgentSkill) => skill.id.toString())
+              }, (skill: AgentSkill) => `${skill.id}_${skill.status}`)
             }
             .width('100%')
             .height('100%')
@@ -275,7 +284,6 @@ struct SkillManage {
         .layoutWeight(1)
         .width('100%')
 
-        // ===== 新建表单（与导入互斥）=====
         if (this.mode === 'create') {
           Column({ space: 10 }) {
             Text('新建技能').fontSize(15).fontColor(this.scheme.textMid).width('100%')
@@ -287,6 +295,7 @@ struct SkillManage {
               .fontColor(this.scheme.textHi)
               .placeholderColor(this.scheme.textLow)
               .borderRadius(12)
+              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
               .onChange((v: string) => { this.formName = v; })
             Text('简介').fontSize(13).fontColor(this.scheme.textHi).width('100%')
             TextInput({ text: this.formDesc, placeholder: '一句话说明这个技能做什么' })
@@ -296,6 +305,7 @@ struct SkillManage {
               .fontColor(this.scheme.textHi)
               .placeholderColor(this.scheme.textLow)
               .borderRadius(12)
+              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
               .onChange((v: string) => { this.formDesc = v; })
             Text('内容').fontSize(13).fontColor(this.scheme.textHi).width('100%')
             TextArea({ text: this.formContent, placeholder: '技能正文（多行）' })
@@ -305,20 +315,21 @@ struct SkillManage {
               .fontColor(this.scheme.textHi)
               .placeholderColor(this.scheme.textLow)
               .borderRadius(12)
+              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
               .onChange((v: string) => { this.formContent = v; })
             Row({ space: 10 }) {
               Button('取消', { type: ButtonType.Capsule })
                 .layoutWeight(1)
                 .height(40)
                 .fontSize(15)
-                .fontColor(this.scheme.accent)
-                .backgroundColor(this.scheme.glassBgStrong)
+                .fontColor(this.scheme.textHi)
+                .backgroundColor(this.scheme.glassRail)
                 .onClick(() => { this.closeForms(); })
               Button('保存', { type: ButtonType.Capsule })
                 .layoutWeight(1)
                 .height(40)
                 .fontSize(15)
-                .fontColor('#FFFFFF')
+                .fontColor(this.scheme.onAccent)
                 .backgroundColor(this.scheme.accent)
                 .onClick(() => { this.saveNew(); })
             }
@@ -328,14 +339,12 @@ struct SkillManage {
           .padding(14)
           .borderRadius(18)
           .backgroundColor(this.scheme.glassBg)
-          .backdropBlur(ThemeTokens.BLUR_CARD)
           .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-          .shadow({ radius: 20, color: '#40000000', offsetY: 8 })
+          .shadow({ radius: 20, color: '#2B000000', offsetY: 8 })
           .width('100%')
           .margin({ top: 12 })
         }
 
-        // ===== 粘贴导入表单（与新建互斥）=====
         if (this.mode === 'import') {
           Column({ space: 10 }) {
             Text('粘贴导入').fontSize(15).fontColor(this.scheme.textMid).width('100%')
@@ -346,20 +355,21 @@ struct SkillManage {
               .fontColor(this.scheme.textHi)
               .placeholderColor(this.scheme.textLow)
               .borderRadius(12)
+              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
               .onChange((v: string) => { this.importText = v; })
             Row({ space: 10 }) {
               Button('取消', { type: ButtonType.Capsule })
                 .layoutWeight(1)
                 .height(40)
                 .fontSize(15)
-                .fontColor(this.scheme.accent)
-                .backgroundColor(this.scheme.glassBgStrong)
+                .fontColor(this.scheme.textHi)
+                .backgroundColor(this.scheme.glassRail)
                 .onClick(() => { this.closeForms(); })
               Button('解析并导入', { type: ButtonType.Capsule })
                 .layoutWeight(1)
                 .height(40)
                 .fontSize(15)
-                .fontColor('#FFFFFF')
+                .fontColor(this.scheme.onAccent)
                 .backgroundColor(this.scheme.accent)
                 .onClick(() => { this.doImport(); })
             }
@@ -369,30 +379,28 @@ struct SkillManage {
           .padding(14)
           .borderRadius(18)
           .backgroundColor(this.scheme.glassBg)
-          .backdropBlur(ThemeTokens.BLUR_CARD)
           .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-          .shadow({ radius: 20, color: '#40000000', offsetY: 8 })
+          .shadow({ radius: 20, color: '#2B000000', offsetY: 8 })
           .width('100%')
           .margin({ top: 12 })
         }
 
-        // ===== 底部两按钮 =====
         Row({ space: 12 }) {
           Button('＋ 新建', { type: ButtonType.Capsule })
             .layoutWeight(1)
             .height(46)
-            .fontSize(16)
-            .fontColor(this.mode === 'create' ? this.scheme.accent : '#FFFFFF')
-            .backgroundColor(this.mode === 'create' ? this.scheme.glassBgStrong : this.scheme.accent)
+            .fontSize(15.5)
+            .fontColor(this.mode === 'create' ? this.scheme.textHi : this.scheme.onAccent)
+            .backgroundColor(this.mode === 'create' ? this.scheme.glassRail : this.scheme.accent)
             .onClick(() => {
               if (this.mode === 'create') { this.closeForms(); } else { this.openCreate(); }
             })
           Button('粘贴导入', { type: ButtonType.Capsule })
             .layoutWeight(1)
             .height(46)
-            .fontSize(16)
-            .fontColor(this.mode === 'import' ? this.scheme.accent : '#FFFFFF')
-            .backgroundColor(this.mode === 'import' ? this.scheme.glassBgStrong : this.scheme.accent)
+            .fontSize(15.5)
+            .fontColor(this.mode === 'import' ? this.scheme.textHi : this.scheme.onAccent)
+            .backgroundColor(this.mode === 'import' ? this.scheme.glassRail : this.scheme.accent)
             .onClick(() => {
               if (this.mode === 'import') { this.closeForms(); } else { this.openImport(); }
             })
@@ -400,11 +408,14 @@ struct SkillManage {
         .width('100%')
         .margin({ top: 12 })
       }
-      .padding({ left: 18, right: 18, bottom: 24 })
+      .padding({ left: 18, right: 18, bottom: this.navBarH + 20 })
       .width('100%')
       .height('100%')
+
+      FluentToastHost()
     }
     .width('100%')
     .height('100%')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 }

@@ -122,16 +122,28 @@ export class SkillRepo {
   static async seedBuiltins(ctx: common.Context): Promise<void> {
     await SkillRepo.seedOne(ctx, 'skill_eli5.md', 'eli5');
     await SkillRepo.seedOne(ctx, 'skill_goutoujunshi.md', '狗头军师');
+    await SkillRepo.seedOne(ctx, 'skill_theme.md', 'theme');
   }
 
   private static async seedOne(ctx: common.Context, rawFile: string,
     expectedName: string): Promise<void> {
-    if (await SkillRepo.getByName(ctx, expectedName) !== null) {
-      return;
-    }
     const raw: Uint8Array = await ctx.resourceManager.getRawFileContent(rawFile);
     const text: string = util.TextDecoder.create('utf-8').decodeToString(raw);
     const skill = SkillRepo.parseMarkdown(text);
+    const existing = await SkillRepo.getByName(ctx, expectedName);
+    if (existing !== null) {
+      if (existing.builtin && (existing.content !== skill.content || existing.description !== skill.description)) {
+        const store = await Db.get(ctx);
+        const bucket: relationalStore.ValuesBucket = {
+          'description': skill.description,
+          'content': skill.content
+        };
+        const predicates = new relationalStore.RdbPredicates('skills');
+        predicates.equalTo('id', existing.id);
+        await store.update(bucket, predicates);
+      }
+      return;
+    }
     await SkillRepo.insert(ctx, skill.name, skill.description, skill.content, true);
   }
 

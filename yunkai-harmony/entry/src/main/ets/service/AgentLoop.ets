@@ -7,6 +7,7 @@ import { AgentTool } from './tools/AgentTool';
 import { BuiltinTools } from './tools/BuiltinTools';
 import { M2Tools } from './tools/M2Tools';
 import { ScreenTools } from './tools/ScreenTools';
+import { ThemeTools } from './tools/ThemeTools';
 import { MemoryInjection } from '../memory/MemoryInjection';
 import { MemoryTools } from '../memory/MemoryTools';
 import { MemoryStore } from '../memory/MemoryStore';
@@ -110,6 +111,9 @@ export class AgentLoop {
       tools.push(t);
     }
     for (const t of ScreenTools.createAll(ctx, cfg, undefined, undefined, isCancelled)) {
+      tools.push(t);
+    }
+    for (const t of ThemeTools.createAll(ctx)) {
       tools.push(t);
     }
     if (memory !== undefined && memory !== null) {
