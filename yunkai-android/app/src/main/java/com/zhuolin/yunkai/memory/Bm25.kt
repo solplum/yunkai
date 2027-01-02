@@ -279,6 +279,8 @@ object Bm25 {
         val cjk2Pack = IntArray(qLen)
         val cjk2Idx = IntArray(qLen)
         var cjk2Count = 0
+        var cjk2FirstMask = 0L
+        var cjk2HashMask = 0L
         val cjk1Code = IntArray(qLen)
         val cjk1Idx = IntArray(qLen)
         var cjk1Count = 0
@@ -296,9 +298,12 @@ object Bm25 {
                     cjk1Idx[cjk1Count] = qi
                     cjk1Count++
                 } else if (t.length == 2) {
-                    cjk2Pack[cjk2Count] = (c0.code shl 16) or t[1].code
+                    val c1 = t[1].code
+                    cjk2Pack[cjk2Count] = (c0.code shl 16) or c1
                     cjk2Idx[cjk2Count] = qi
                     cjk2Count++
+                    cjk2FirstMask = cjk2FirstMask or (1L shl (c0.code and 63))
+                    cjk2HashMask = cjk2HashMask or (1L shl (((c0.code * 31) xor c1) and 63))
                 }
             } else {
                 asciiTok.add(t)
@@ -369,16 +374,20 @@ object Bm25 {
                             var prev = text[start].code
                             for (k in start + 1 until i) {
                                 val cur = text[k].code
-                                val packed = (prev shl 16) or cur
-                                prev = cur
-                                for (c in 0 until cjk2Count) {
-                                    if (cjk2Pack[c] == packed) {
-                                        val qi = cjk2Idx[c]
-                                        docTf[qi]++
-                                        docMatched = true
-                                        break
+                                if ((cjk2FirstMask and (1L shl (prev and 63))) != 0L &&
+                                    (cjk2HashMask and (1L shl (((prev * 31) xor cur) and 63))) != 0L
+                                ) {
+                                    val packed = (prev shl 16) or cur
+                                    for (c in 0 until cjk2Count) {
+                                        if (cjk2Pack[c] == packed) {
+                                            val qi = cjk2Idx[c]
+                                            docTf[qi]++
+                                            docMatched = true
+                                            break
+                                        }
                                     }
                                 }
+                                prev = cur
                             }
                         }
                     }

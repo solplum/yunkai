@@ -279,10 +279,13 @@ export class Bm25 {
     const qLen = qTokens.length;
     const cjk2Pack: number[] = [];
     const cjk2Idx: number[] = [];
+    let cjk2FirstMask = 0;
+    let cjk2HashMask = 0;
     const cjk1Code: number[] = [];
     const cjk1Idx: number[] = [];
     const asciiTok: string[] = [];
     const asciiIdx: number[] = [];
+    let asciiLenMask = 0;
 
     for (let qi = 0; qi < qLen; qi++) {
       const t = qTokens[qi];
@@ -292,12 +295,16 @@ export class Bm25 {
           cjk1Code.push(c0);
           cjk1Idx.push(qi);
         } else if (t.length === 2) {
-          cjk2Pack.push((c0 << 16) | t.charCodeAt(1));
+          const c1 = t.charCodeAt(1);
+          cjk2Pack.push((c0 << 16) | c1);
           cjk2Idx.push(qi);
+          cjk2FirstMask |= (1 << (c0 & 31));
+          cjk2HashMask |= (1 << (((c0 * 31) ^ c1) & 31));
         }
       } else {
         asciiTok.push(t);
         asciiIdx.push(qi);
+        if (t.length < 32) { asciiLenMask |= (1 << t.length); }
       }
     }
 
@@ -331,11 +338,14 @@ export class Bm25 {
           }
           dl++;
           if (asciiLen > 0) {
-            for (let a = 0; a < asciiLen; a++) {
-              if (Bm25.asciiSliceEqualsLower(text, start, i, asciiTok[a])) {
-                docTf[asciiIdx[a]]++;
-                docMatched = true;
-                break;
+            const tokLen = i - start;
+            if (tokLen >= 32 || (asciiLenMask & (1 << tokLen)) !== 0) {
+              for (let a = 0; a < asciiLen; a++) {
+                if (Bm25.asciiSliceEqualsLower(text, start, i, asciiTok[a])) {
+                  docTf[asciiIdx[a]]++;
+                  docMatched = true;
+                  break;
+                }
               }
             }
           }
@@ -365,15 +375,18 @@ export class Bm25 {
               let prev = text.charCodeAt(start);
               for (let k = start + 1; k < i; k++) {
                 const cur = text.charCodeAt(k);
-                const packed = (prev << 16) | cur;
-                prev = cur;
-                for (let c = 0; c < cjk2Len; c++) {
-                  if (cjk2Pack[c] === packed) {
-                    docTf[cjk2Idx[c]]++;
-                    docMatched = true;
-                    break;
+                if ((cjk2FirstMask & (1 << (prev & 31))) !== 0 &&
+                    (cjk2HashMask & (1 << (((prev * 31) ^ cur) & 31))) !== 0) {
+                  const packed = (prev << 16) | cur;
+                  for (let c = 0; c < cjk2Len; c++) {
+                    if (cjk2Pack[c] === packed) {
+                      docTf[cjk2Idx[c]]++;
+                      docMatched = true;
+                      break;
+                    }
                   }
                 }
+                prev = cur;
               }
             }
           }
