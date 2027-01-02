@@ -123,23 +123,23 @@ export struct ChatDrawerOverlay {
       }
 
       // Drawer handle MUST keep 2 empty Row children inside clickable Column for harmony_verify.py
-      Column({ space: 3 }) {
+      Column({ space: 3.5 }) {
         Row()
           .width(13)
           .height(1.8)
           .borderRadius(1)
           .backgroundColor(this.scheme.textHi)
           .rotate({ angle: this.openProg() * 45 })
-          .translate({ y: this.openProg() * 2.4 })
+          .translate({ y: this.openProg() * 2.65 })
         Row()
-          .width(8 + this.openProg() * 5)
+          .width(13)
           .height(1.8)
           .borderRadius(1)
           .backgroundColor(this.scheme.textHi)
           .rotate({ angle: this.openProg() * -45 })
-          .translate({ y: this.openProg() * -2.4 })
+          .translate({ y: this.openProg() * -2.65 })
       }
-      .alignItems(HorizontalAlign.End)
+      .alignItems(HorizontalAlign.Center)
       .justifyContent(FlexAlign.Center)
       .width(34)
       .height(34)
@@ -147,8 +147,8 @@ export struct ChatDrawerOverlay {
       .backdropBlur(ThemeTokens.BLUR_CARD)
       .borderRadius(17)
       .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-      .position({ x: 0, y: this.statusBarH + 12 })
-      .translate({ x: this.screenW > 0 ? this.openProg() * (this.drawerW() + 6) : 0 })
+      .position({ x: 14, y: this.statusBarH + 12 })
+      .translate({ x: this.screenW > 0 ? this.openProg() * (this.drawerW() + 2) : 0 })
       .onClick(() => {
         if (this.showHistory) { this.onCloseDrawer(); } else { this.onOpenHistory(); }
       })

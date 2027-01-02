@@ -86,12 +86,29 @@ export struct FluentAccordion {
 
 @Component
 export struct StrokeChecklistBadge {
-  @Prop completed: boolean = false;
+  @Prop @Watch('redraw') completed: boolean = false;
   @Prop active: boolean = false;
-  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @StorageProp('scheme') @Watch('redraw') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @StorageProp('reducedMotionActive') reducedMotionActive: boolean = false;
   @State private popScale: number = 1;
   private popTimer: number = -1;
+  private canvasReady: boolean = false;
+  private checkCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+
+  private redraw(_name: string): void {
+    if (!this.canvasReady || !this.completed) { return; }
+    const ctx: CanvasRenderingContext2D = this.checkCtx;
+    ctx.clearRect(0, 0, 10, 10);
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.65;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(1.8, 5.2);
+    ctx.lineTo(4.2, 7.6);
+    ctx.lineTo(8.3, 2.5);
+    ctx.stroke();
+  }
 
   aboutToAppear(): void {
     if (this.completed && !this.reducedMotionActive) {
@@ -123,18 +140,13 @@ export struct StrokeChecklistBadge {
           .height(16)
           .fill(this.scheme.okAccent)
           .scale({ x: this.popScale, y: this.popScale })
-        Shape() {
-          Path()
-            .commands('M3 7 L6 10 L11 4')
-            .fill(Color.Transparent)
-            .stroke('#FFFFFF')
-            .strokeWidth(1.6)
-            .strokeLineCap(LineCapStyle.Round)
-            .strokeLineJoin(LineJoinStyle.Round)
-        }
-        .width(10)
-        .height(10)
-        .viewPort({ x: 0, y: 0, width: 14, height: 14 })
+        Canvas(this.checkCtx)
+          .width(10)
+          .height(10)
+          .onReady((): void => {
+            this.canvasReady = true;
+            this.redraw('');
+          })
       } else if (this.active) {
         Circle().width(12).height(12).fill(this.scheme.accentSoft)
         Circle().width(7).height(7).fill(this.scheme.accent)
@@ -287,26 +299,42 @@ export struct MessageActionPill {
   @Prop content: string = '';
   @Prop allowEdit: boolean = false;
   @Prop allowDelete: boolean = false;
-  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @StorageProp('scheme') @Watch('redraw') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   onEdit: () => void = (): void => {};
   onDelete: () => void = (): void => {};
   onCopied: () => void = (): void => {};
+  private canvasReady: boolean = false;
+  private editCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+
+  private redraw(_name: string): void {
+    if (!this.canvasReady) { return; }
+    const ctx: CanvasRenderingContext2D = this.editCtx;
+    ctx.clearRect(0, 0, 12, 12);
+    ctx.strokeStyle = this.scheme.textHi;
+    ctx.lineWidth = 1.25;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(7.8, 1.8);
+    ctx.lineTo(10.2, 4.2);
+    ctx.lineTo(4.2, 10.2);
+    ctx.lineTo(1.8, 10.2);
+    ctx.lineTo(1.8, 7.8);
+    ctx.closePath();
+    ctx.stroke();
+  }
 
   build() {
     Row({ space: 4 }) {
       if (this.allowEdit) {
         Row({ space: 3 }) {
-          Shape() {
-            Path()
-              .commands('M10.5 2.5 L13.5 5.5 L5.5 13.5 L2.5 13.5 L2.5 10.5 Z')
-              .fill(Color.Transparent)
-              .stroke(this.scheme.textHi)
-              .strokeWidth(1.3)
-              .strokeLineJoin(LineJoinStyle.Round)
-          }
-          .width(12)
-          .height(12)
-          .viewPort({ x: 0, y: 0, width: 16, height: 16 })
+          Canvas(this.editCtx)
+            .width(12)
+            .height(12)
+            .onReady((): void => {
+              this.canvasReady = true;
+              this.redraw('');
+            })
           Text('编辑')
             .fontSize(11.5)
             .fontColor(this.scheme.textHi)

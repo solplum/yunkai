@@ -14,29 +14,43 @@ export function copyPlainText(text: string): boolean {
 
 @Component
 export struct VectorGearBtn {
-  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @StorageProp('scheme') @Watch('redraw') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   onTap: () => void = (): void => {};
+  private canvasReady: boolean = false;
+  private gearCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+
+  private redraw(_name: string): void {
+    if (!this.canvasReady) { return; }
+    const ctx: CanvasRenderingContext2D = this.gearCtx;
+    const cx: number = 9;
+    const cy: number = 9;
+    ctx.clearRect(0, 0, 18, 18);
+    ctx.strokeStyle = this.scheme.textHi;
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.4, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i: number = 0; i < 8; i++) {
+      const a: number = i * (Math.PI / 4);
+      const r0: number = 4.9;
+      const r1: number = 7.2;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+  }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Shape() {
-        Path()
-          .commands('M9 1.6 L9 3.6 M9 14.4 L9 16.4 M1.6 9 L3.6 9 M14.4 9 L16.4 9 M3.8 3.8 L5.2 5.2 M12.8 12.8 L14.2 14.2 M14.2 3.8 L12.8 5.2 M5.2 12.8 L3.8 14.2')
-          .fill(Color.Transparent)
-          .stroke(this.scheme.textHi)
-          .strokeWidth(1.5)
-          .strokeLineCap(LineCapStyle.Round)
-      }
-      .width(18)
-      .height(18)
-      .viewPort({ x: 0, y: 0, width: 18, height: 18 })
-
-      Circle()
-        .width(6.5)
-        .height(6.5)
-        .fill(Color.Transparent)
-        .stroke(this.scheme.textHi)
-        .strokeWidth(1.5)
+      Canvas(this.gearCtx)
+        .width(18)
+        .height(18)
+        .onReady((): void => {
+          this.canvasReady = true;
+          this.redraw('');
+        })
 
       // Automation marker: opacity(0.01) stays visible in uitest dumpLayout
       Text('⚙')
@@ -55,27 +69,40 @@ export struct VectorGearBtn {
 
 @Component
 export struct VectorPlusBtn {
-  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @StorageProp('scheme') @Watch('redraw') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @Prop disabled: boolean = false;
   @Prop rotated: boolean = false;
   @StorageProp('reducedMotionActive') reducedMotionActive: boolean = false;
   onTap: () => void = (): void => {};
+  private canvasReady: boolean = false;
+  private plusCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+
+  private redraw(_name: string): void {
+    if (!this.canvasReady) { return; }
+    const ctx: CanvasRenderingContext2D = this.plusCtx;
+    ctx.clearRect(0, 0, 18, 18);
+    ctx.strokeStyle = this.scheme.textHi;
+    ctx.lineWidth = 1.75;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(9, 3.5);
+    ctx.lineTo(9, 14.5);
+    ctx.moveTo(3.5, 9);
+    ctx.lineTo(14.5, 9);
+    ctx.stroke();
+  }
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Shape() {
-        Path()
-          .commands('M9 3.5 L9 14.5 M3.5 9 L14.5 9')
-          .fill(Color.Transparent)
-          .stroke(this.scheme.textHi)
-          .strokeWidth(1.7)
-          .strokeLineCap(LineCapStyle.Round)
-      }
-      .width(18)
-      .height(18)
-      .viewPort({ x: 0, y: 0, width: 18, height: 18 })
-      .rotate({ angle: this.rotated ? 45 : 0 })
-      .animation(this.reducedMotionActive ? { duration: 0 } : { duration: ThemeTokens.MS_STD, curve: ThemeTokens.SPRING_CRISP })
+      Canvas(this.plusCtx)
+        .width(18)
+        .height(18)
+        .onReady((): void => {
+          this.canvasReady = true;
+          this.redraw('');
+        })
+        .rotate({ angle: this.rotated ? 45 : 0 })
+        .animation(this.reducedMotionActive ? { duration: 0 } : { duration: ThemeTokens.MS_STD, curve: ThemeTokens.SPRING_CRISP })
 
       Text('＋')
         .fontSize(1)
@@ -95,22 +122,44 @@ export struct VectorPlusBtn {
 
 @Component
 export struct VectorExpandIcon {
-  @Prop colorHex: string = '#18181B';
-  @Prop iconSize: number = 14;
+  @Prop @Watch('redraw') colorHex: string = '#18181B';
+  @Prop @Watch('redraw') iconSize: number = 14;
+  @StorageProp('scheme') @Watch('redraw') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  private canvasReady: boolean = false;
+  private expCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+
+  private redraw(_name: string): void {
+    if (!this.canvasReady) { return; }
+    const s: number = this.iconSize;
+    const k: number = s / 16;
+    const ctx: CanvasRenderingContext2D = this.expCtx;
+    ctx.clearRect(0, 0, s, s);
+    ctx.strokeStyle = this.colorHex !== '' ? this.colorHex : this.scheme.accent;
+    ctx.lineWidth = Math.max(1.25, 1.5 * k);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(9.5 * k, 2.5 * k);
+    ctx.lineTo(13.5 * k, 2.5 * k);
+    ctx.lineTo(13.5 * k, 6.5 * k);
+    ctx.moveTo(13.5 * k, 2.5 * k);
+    ctx.lineTo(9 * k, 7 * k);
+    ctx.moveTo(6.5 * k, 13.5 * k);
+    ctx.lineTo(2.5 * k, 13.5 * k);
+    ctx.lineTo(2.5 * k, 9.5 * k);
+    ctx.moveTo(2.5 * k, 13.5 * k);
+    ctx.lineTo(7 * k, 9 * k);
+    ctx.stroke();
+  }
 
   build() {
-    Shape() {
-      Path()
-        .commands('M10 3 L14 3 L14 7 M14 3 L9.5 7.5 M7 14 L3 14 L3 10 M3 14 L7.5 9.5')
-        .fill(Color.Transparent)
-        .stroke(this.colorHex)
-        .strokeWidth(1.5)
-        .strokeLineCap(LineCapStyle.Round)
-        .strokeLineJoin(LineJoinStyle.Round)
-    }
-    .width(this.iconSize)
-    .height(this.iconSize)
-    .viewPort({ x: 0, y: 0, width: 17, height: 17 })
+    Canvas(this.expCtx)
+      .width(this.iconSize)
+      .height(this.iconSize)
+      .onReady((): void => {
+        this.canvasReady = true;
+        this.redraw('');
+      })
   }
 }
 
@@ -447,18 +496,64 @@ export struct TideProgressOrb {
 @Component
 export struct CopyMorphBtn {
   @Prop content: string = '';
-  @Prop darkSurface: boolean = false;
-  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @Prop @Watch('redraw') darkSurface: boolean = false;
+  @StorageProp('scheme') @Watch('redraw') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @StorageProp('reducedMotionActive') reducedMotionActive: boolean = false;
   onCopied: () => void = (): void => {};
-  @State private copied: boolean = false;
+  @State @Watch('redraw') private copied: boolean = false;
   private resetTimer: number = -1;
+  private clipReady: boolean = false;
+  private checkReady: boolean = false;
+  private clipCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+  private checkCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
 
   aboutToDisappear(): void {
     if (this.resetTimer !== -1) {
       clearTimeout(this.resetTimer);
       this.resetTimer = -1;
     }
+  }
+
+  private redraw(_name: string): void {
+    this.drawClipboard();
+    this.drawCheck();
+  }
+
+  private drawClipboard(): void {
+    if (!this.clipReady) { return; }
+    const ctx: CanvasRenderingContext2D = this.clipCtx;
+    ctx.clearRect(0, 0, 13, 13);
+    ctx.strokeStyle = this.idleColor();
+    ctx.lineWidth = 1.25;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // Front rectangle
+    ctx.beginPath();
+    ctx.rect(4.5, 4, 6.8, 7.5);
+    ctx.stroke();
+    // Back L-bracket
+    ctx.beginPath();
+    ctx.moveTo(3, 9.2);
+    ctx.lineTo(1.8, 9.2);
+    ctx.lineTo(1.8, 1.8);
+    ctx.lineTo(8.4, 1.8);
+    ctx.lineTo(8.4, 2.8);
+    ctx.stroke();
+  }
+
+  private drawCheck(): void {
+    if (!this.checkReady) { return; }
+    const ctx: CanvasRenderingContext2D = this.checkCtx;
+    ctx.clearRect(0, 0, 13, 13);
+    ctx.strokeStyle = this.okColor();
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(2, 6.8);
+    ctx.lineTo(5.2, 10);
+    ctx.lineTo(11, 3.2);
+    ctx.stroke();
   }
 
   private doCopy(): void {
@@ -490,35 +585,25 @@ export struct CopyMorphBtn {
   build() {
     Row({ space: 4 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Shape() {
-          Path()
-            .commands('M5 4 L10.5 4 A1 1 0 0 1 11.5 5 L11.5 11.5 A1 1 0 0 1 10.5 12.5 L5 12.5 A1 1 0 0 1 4 11.5 L4 5 A1 1 0 0 1 5 4 Z M3 10 L2.5 10 A1 1 0 0 1 1.5 9 L1.5 2.5 A1 1 0 0 1 2.5 1.5 L8 1.5')
-            .fill(Color.Transparent)
-            .stroke(this.idleColor())
-            .strokeWidth(1.2)
-            .strokeLineCap(LineCapStyle.Round)
-            .strokeLineJoin(LineJoinStyle.Round)
-        }
-        .width(13)
-        .height(13)
-        .viewPort({ x: 0, y: 0, width: 13, height: 14 })
-        .opacity(this.copied ? 0 : 1)
-        .scale({ x: this.copied ? 0.5 : 1, y: this.copied ? 0.5 : 1 })
+        Canvas(this.clipCtx)
+          .width(13)
+          .height(13)
+          .onReady((): void => {
+            this.clipReady = true;
+            this.drawClipboard();
+          })
+          .opacity(this.copied ? 0 : 1)
+          .scale({ x: this.copied ? 0.5 : 1, y: this.copied ? 0.5 : 1 })
 
-        Shape() {
-          Path()
-            .commands('M2 7.5 L5.5 11 L12 3.5')
-            .fill(Color.Transparent)
-            .stroke(this.okColor())
-            .strokeWidth(1.8)
-            .strokeLineCap(LineCapStyle.Round)
-            .strokeLineJoin(LineJoinStyle.Round)
-        }
-        .width(13)
-        .height(13)
-        .viewPort({ x: 0, y: 0, width: 14, height: 14 })
-        .opacity(this.copied ? 1 : 0)
-        .scale({ x: this.copied ? 1 : 0.4, y: this.copied ? 1 : 0.4 })
+        Canvas(this.checkCtx)
+          .width(13)
+          .height(13)
+          .onReady((): void => {
+            this.checkReady = true;
+            this.drawCheck();
+          })
+          .opacity(this.copied ? 1 : 0)
+          .scale({ x: this.copied ? 1 : 0.4, y: this.copied ? 1 : 0.4 })
       }
       .width(14)
       .height(14)

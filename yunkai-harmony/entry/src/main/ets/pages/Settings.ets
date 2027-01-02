@@ -380,30 +380,35 @@ struct Settings {
     Stack({ alignContent: Alignment.TopStart }) {
       WallpaperLayer()
 
-      Scroll() {
-        Column({ space: 16 }) {
-          Row({ space: 12 }) {
-            Button('‹')
-              .width(34)
-              .height(34)
-              .fontSize(18)
-              .fontColor(this.scheme.textHi)
-              .backgroundColor(this.scheme.glassBg)
-              .borderRadius(17)
-              .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-              .padding(0)
-              .onClick(() => { router.back(); })
-            Text('设置')
-              .fontSize(26)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.scheme.textHi)
-              .fontFamily(ThemeTokens.FONT_SORA)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .margin({ top: this.statusBarH + 12 })
+      Column() {
+        Row({ space: 12 }) {
+          Button('‹')
+            .width(34)
+            .height(34)
+            .fontSize(18)
+            .fontColor(this.scheme.textHi)
+            .backgroundColor(this.scheme.glassBg)
+            .borderRadius(17)
+            .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
+            .padding(0)
+            .onClick(() => { router.back(); })
+          Text('设置')
+            .fontSize(24)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.scheme.textHi)
+            .fontFamily(ThemeTokens.FONT_SORA)
+          Blank()
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 18, right: 18, top: this.statusBarH + 10, bottom: 10 })
+        .backgroundColor(this.scheme.glassBgStrong)
+        .backdropBlur(ThemeTokens.BLUR_CARD)
+        .border({ width: { bottom: ThemeTokens.BORDER_W }, color: this.scheme.glassBorderSubtle })
 
-          // Appearance & Custom Theme Card
+        Scroll() {
+          Column({ space: 16 }) {
+            // Appearance & Custom Theme Card
           AppearanceThemeCard({
             themeMode: this.themeMode,
             activeThemeId: this.activeThemeId,
@@ -571,10 +576,14 @@ struct Settings {
           .padding(16)
           .width('100%')
         }
-        .padding({ left: 18, right: 18, bottom: this.navBarH + 36 })
+        .padding({ left: 18, right: 18, top: 14, bottom: this.navBarH + 36 })
         .width('100%')
       }
+      .align(Alignment.TopStart)
       .scrollable(ScrollDirection.Vertical)
+      .layoutWeight(1)
+      .width('100%')
+      }
       .width('100%')
       .height('100%')
 

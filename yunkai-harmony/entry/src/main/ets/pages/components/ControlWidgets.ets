@@ -165,7 +165,7 @@ export struct PlanPicker {
           .backgroundColor(opt.value === this.selected ? this.scheme.glassBgStrong : this.scheme.glassBg)
           .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
           .onClick(() => { this.onSelect(opt.value); })
-        }, (opt: PlanPickerOption) => opt.value)
+        }, (opt: PlanPickerOption) => `${opt.value}_${opt.title}_${opt.subtitle}_${opt.swatchBg}_${opt.swatchAccent}_${opt.swatchCard}_${opt.value === this.selected ? 1 : 0}`)
       }
       .width('100%')
       .onAreaChange((_o: Area, n: Area) => { this.rowW = Number(n.width); })

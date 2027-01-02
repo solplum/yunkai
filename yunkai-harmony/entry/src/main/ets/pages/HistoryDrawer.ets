@@ -43,7 +43,7 @@ export struct HistoryDrawer {
           .width('100%')
           .alignItems(VerticalAlign.Center)
           .hitTestBehavior(HitTestMode.Transparent)
-          .padding({ left: 58, right: 40, top: this.statusBarH + 16, bottom: 16 })
+          .padding({ left: 20, right: 20, top: this.statusBarH + 16, bottom: 16 })
         }
         .width('100%')
 
@@ -124,7 +124,7 @@ export struct HistoryDrawer {
     .backgroundColor(this.scheme.glassBgStrong)
     .backdropBlur(ThemeTokens.BLUR_DOCK)
     .border({ width: { right: ThemeTokens.BORDER_W }, color: this.scheme.glassBorder })
-    .shadow({ radius: 32, color: '#2B000000', offsetX: 8, offsetY: 0 })
+    .shadow({ radius: 18, color: '#1A000000', offsetX: 4, offsetY: 0 })
     .alignItems(HorizontalAlign.Start)
   }
 }
