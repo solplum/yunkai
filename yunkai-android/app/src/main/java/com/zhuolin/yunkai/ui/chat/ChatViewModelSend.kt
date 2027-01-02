@@ -48,7 +48,7 @@ fun ChatViewModel.send(context: Context) {
         for (f in files) append("\n[附件 ${f.name}]")
     }
     val userText = q0 + attachSummary
-    msgs.add(RenderMsg(nextId++, "user", userText, ReplyKind.TEXT))
+    msgs.add(RenderMsg(nextPreviewId(), "user", userText, ReplyKind.TEXT))
     val sendConv = convId
 
     viewModelScope.launch {
@@ -205,7 +205,7 @@ private suspend fun ChatViewModel.startGeneration(
                     flushThinking(acc)
                 }
             },
-            extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools(gen, recorder) +
+            extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + themeTools() + screenTools(gen, recorder) +
                 com.zhuolin.yunkai.memory.createMemoryTools(app.memoryStore) {
                     app.configStore.load().memoryGear
                 },

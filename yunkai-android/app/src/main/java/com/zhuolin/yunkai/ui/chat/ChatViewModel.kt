@@ -163,13 +163,16 @@ class ChatViewModel(internal val app: YunkaiApp) : ViewModel() {
         turns.addAll(past)
         msgs.clear()
         for (m in past) {
+            val stableId = if (m.id > 0L) m.id else nextPreviewId()
             msgs.add(RenderMsg(
-                id = nextId++, role = m.role, content = m.content,
+                id = stableId, role = m.role, content = m.content,
                 kind = if (m.role == "assistant") ReplyKind.detect(m.content) else ReplyKind.TEXT,
                 dbId = m.id, status = m.status, error = m.error,
             ))
         }
     }
+
+    internal fun nextPreviewId(): Long = -(nextId++)
 
     internal suspend fun refreshConvs() {
         val list = app.conversationRepo.list()
@@ -225,6 +228,9 @@ class ChatViewModel(internal val app: YunkaiApp) : ViewModel() {
     }
 
     // M3 轨迹序列化器已拆至 TraceCodec.kt（门0 P5 收口，同包顶层免 import）
+
+    internal fun themeTools(): List<com.zhuolin.yunkai.service.tools.AgentTool> =
+        com.zhuolin.yunkai.service.tools.createThemeTools(app.configStore)
 
     // 屏幕感知工具（豆包对齐 M1）：总开关开才进工具表；关=彻底不暴露给模型，不产生任何系统能力调用
     internal suspend fun screenTools(

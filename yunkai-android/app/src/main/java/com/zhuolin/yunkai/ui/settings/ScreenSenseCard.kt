@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +29,8 @@ import com.zhuolin.yunkai.service.screen.ScreenSenseService
 import com.zhuolin.yunkai.service.screen.virtual.ExecutionTrack
 import com.zhuolin.yunkai.service.screen.virtual.ShellTransport
 import com.zhuolin.yunkai.store.ConfigStore
+import com.zhuolin.yunkai.ui.components.InkSwitch
+import com.zhuolin.yunkai.ui.components.VectorChevronIcon
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
 import com.zhuolin.yunkai.ui.theme.TextFaint
 import kotlinx.coroutines.delay
@@ -54,7 +55,7 @@ internal fun ScreenSenseCard() {
     GlassCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("屏幕感知", fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Switch(checked = screenSense, onCheckedChange = { on ->
+            InkSwitch(checked = screenSense, onCheckedChange = { on ->
                 screenSense = on
                 // 写入挂 appScope（app 级存活）：rememberCoroutineScope 随页面退出取消，
                 // 未落盘的写入会静默丢失（真 bug：拨开关后立刻退出=设置回退）
@@ -78,8 +79,8 @@ internal fun ScreenSenseCard() {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().clickable { privacyOpen = true },
         ) {
-            Text("屏蔽应用管理", fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text("›", fontSize = 20.sp, color = MaterialTheme.colorScheme.secondary)
+            Text("屏蔽应用管理", fontSize = 14.sp, color = glass.textHi, modifier = Modifier.weight(1f))
+            VectorChevronIcon(color = glass.textLow, size = 14.dp, rotationDeg = 180f)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -107,7 +108,7 @@ internal fun ScreenSenseCard() {
                 modifier = Modifier.padding(top = 4.dp),
             ) {
                 Text("悬浮球", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Switch(
+                InkSwitch(
                     checked = ballEnabled,
                     onCheckedChange = { on ->
                         ballEnabled = on
@@ -132,7 +133,7 @@ internal fun ScreenSenseCard() {
                 modifier = Modifier.padding(top = 4.dp),
             ) {
                 Text("自绘/网页输入框剪贴板回退", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Switch(
+                InkSwitch(
                     checked = clipboardFallback,
                     onCheckedChange = { on ->
                         clipboardFallback = on
@@ -162,7 +163,7 @@ internal fun ScreenSenseCard() {
                 modifier = Modifier.padding(top = 6.dp),
             ) {
                 Text("后台独立屏增强模式（API 34+）", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                Switch(
+                InkSwitch(
                     checked = virtualEnabled,
                     enabled = virtualStatus.apiSupported,
                     onCheckedChange = { on ->

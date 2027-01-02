@@ -33,16 +33,24 @@ object CloudDissolve {
      * 在球的位置播放雾化。ballX/ballY 传球窗 params（父帧相对空间），ballSize 传球窗边长。
      * 主线程调用时同步落窗——调用方随后再撤球窗，首帧即球、同帧换场无闪烁。
      */
-    fun show(context: Context, ballX: Int, ballY: Int, ballSize: Int) {
+    fun show(
+        context: Context,
+        ballX: Int,
+        ballY: Int,
+        ballSize: Int,
+        isDark: Boolean = false,
+        surfaceArgb: Int = 0xFFFFFFFF.toInt(),
+        accentArgb: Int = 0xFF18181B.toInt(),
+    ) {
         val run = {
             try {
                 remove()
                 val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 val dp = context.resources.displayMetrics.density
                 val padX = (22 * dp).toInt()
-                val padTop = (34 * dp).toInt()   // 顶部留雾团上浮空间
+                val padTop = (34 * dp).toInt()
                 val padBottom = (8 * dp).toInt()
-                val v = DissolveView(context, ballSize.toFloat())
+                val v = DissolveView(context, ballSize.toFloat(), isDark, surfaceArgb, accentArgb)
                 val lp = WindowManager.LayoutParams(
                     ballSize + 2 * padX, ballSize + padTop + padBottom,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -74,7 +82,13 @@ object CloudDissolve {
     }
 }
 
-private class DissolveView(context: Context, private val ballSize: Float) : View(context) {
+private class DissolveView(
+    context: Context,
+    private val ballSize: Float,
+    private val isDark: Boolean,
+    private val surfaceArgb: Int,
+    private val accentArgb: Int,
+) : View(context) {
     private val dp = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -82,7 +96,7 @@ private class DissolveView(context: Context, private val ballSize: Float) : View
     private val cloud = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = Color.parseColor("#7A7A80")
+        color = if (isDark) 0xFFA1A1AA.toInt() else 0xFF52525B.toInt()
         strokeWidth = 1.6f * dp
     }
     private val puff = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -118,22 +132,25 @@ private class DissolveView(context: Context, private val ballSize: Float) : View
             val px = cx + dxs[i] * ballSize * 0.5f * ease
             val py = cy - ease * 12f * dp - (if (i == 1) 6f * dp else 0f)
             val pa = 0.85f * (1f - p) * (p * 5f).coerceAtMost(1f)
-            puff.shader = RadialGradient(px, py, pr,
-                Color.parseColor("#F2F4F8"), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            val puffColor = Color.argb(220, Color.red(accentArgb), Color.green(accentArgb), Color.blue(accentArgb))
+            puff.shader = RadialGradient(px, py, pr, puffColor, Color.TRANSPARENT, Shader.TileMode.CLAMP)
             puff.alpha = (pa * 255).toInt()
             c.drawCircle(px, py, pr, puff)
         }
 
-        // ---- 球复刻帧（GlassBallView 展开态同款）：放大 + 淡出 ----
         val layer = c.saveLayerAlpha(cx - r - 2 * dp, cy - r - 2 * dp,
             cx + r + 2 * dp, cy + r + 2 * dp, ((1f - f) * 255).toInt())
         c.scale(1f + 0.12f * f, 1f + 0.12f * f, cx, cy)
-        halo.color = 0x33000000
+        halo.color = if (isDark) 0x55000000 else 0x24000000
         c.drawCircle(cx, cy + r * 0.1f, r + 1.1f * dp, halo)
-        fill.shader = LinearGradient(0f, cy - r, 0f, cy + r,
-            Color.parseColor("#FEFEFF"), Color.parseColor("#E9EAF0"), Shader.TileMode.CLAMP)
+        fill.shader = LinearGradient(
+            0f, cy - r, 0f, cy + r,
+            if (isDark) surfaceArgb else 0xFFFFFFFF.toInt(),
+            if (isDark) 0xFF151518.toInt() else 0xFFF1F1F4.toInt(),
+            Shader.TileMode.CLAMP,
+        )
         c.drawCircle(cx, cy, r, fill)
-        border.color = 0x26000000.toInt()
+        border.color = if (isDark) 0x2EFAFAFA else 0x2218181B
         border.strokeWidth = 0.8f * dp
         c.drawCircle(cx, cy, r - border.strokeWidth / 2f, border)
         drawCloud(c, cx, cy, r * 0.58f)

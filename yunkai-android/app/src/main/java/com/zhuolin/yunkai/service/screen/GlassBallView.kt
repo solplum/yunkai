@@ -27,6 +27,19 @@ class GlassBallView(context: Context) : View(context) {
     /** 贴边侧：-1=左缘（藏左半），+1=右缘（藏右半） */
     var dockSide = 0
 
+    private var isDark = false
+    private var surfaceArgb = 0xFFFFFFFF.toInt()
+    private var cloudArgb = 0xFF52525B.toInt()
+    private var accentArgb = 0xFF18181B.toInt()
+
+    fun applyTheme(dark: Boolean, surface: Int, cloudColor: Int, accent: Int) {
+        isDark = dark
+        surfaceArgb = surface
+        cloudArgb = cloudColor
+        accentArgb = accent
+        invalidate()
+    }
+
     private val dp = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -43,20 +56,20 @@ class GlassBallView(context: Context) : View(context) {
         val cy = s / 2f
         val r = s / 2f - 1.2f * dp
         val alpha = if (docked) 0.62f else 1f
-        // 白底渐变（近实色，左上微亮）
+        val topCol = if (isDark) blendColor(surfaceArgb, 0xFFFAFAFA.toInt(), 0.08f) else 0xFFFFFFFF.toInt()
+        val botCol = if (isDark) surfaceArgb else blendColor(surfaceArgb, 0xFF18181B.toInt(), 0.06f)
         fill.shader = LinearGradient(
             0f, cy - r, 0f, cy + r,
-            Color.parseColor("#FEFEFF"), Color.parseColor("#E9EAF0"),
-            Shader.TileMode.CLAMP)
-        // 软落影（苹果质感的关键一半）
-        halo.color = 0x33000000
+            topCol, botCol,
+            Shader.TileMode.CLAMP,
+        )
+        halo.color = if (isDark) 0x55000000 else 0x24000000
         c.drawCircle(cx + dockSide * r * 0.06f, cy + r * 0.1f, r + 1.1f * dp, halo)
         val sc = c.saveLayerAlpha(cx - r - 2 * dp, cy - r - 2 * dp, cx + r + 2 * dp, cy + r + 2 * dp, (alpha * 255).toInt())
         c.drawCircle(cx, cy, r, fill)
-        // 细描边
-        border.color = 0x26000000.toInt(); border.strokeWidth = 0.8f * dp
+        border.color = if (isDark) 0x2EFAFAFA else 0x2218181B
+        border.strokeWidth = 0.8f * dp
         c.drawCircle(cx, cy, r - border.strokeWidth / 2f, border)
-        // 云朵轮廓（贴边态缩小移向可见侧）
         val gr = if (docked) r * 0.42f else r * 0.58f
         val gcx = cx + dockSide * (if (docked) r * 0.34f else 0f)
         val gcy = cy
@@ -64,9 +77,16 @@ class GlassBallView(context: Context) : View(context) {
         c.restoreToCount(sc)
     }
 
-    // 云朵轮廓线：三段圆弧鼓包 + 底线，灰色描边
+    private fun blendColor(a: Int, b: Int, t: Float): Int {
+        val inv = 1f - t
+        val r = (Color.red(a) * inv + Color.red(b) * t).toInt()
+        val g = (Color.green(a) * inv + Color.green(b) * t).toInt()
+        val bl = (Color.blue(a) * inv + Color.blue(b) * t).toInt()
+        return Color.argb(255, r, g, bl)
+    }
+
     private fun drawCloud(c: Canvas, cx: Float, cy: Float, r: Float) {
-        cloud.color = Color.parseColor("#7A7A80")
+        cloud.color = if (docked) accentArgb else cloudArgb
         cloud.strokeWidth = 1.6f * dp
         val p = Path()
         val bottom = cy + r * 0.42f

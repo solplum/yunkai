@@ -216,6 +216,7 @@ class YunkaiApp : Application() {
                 val builtins = listOf(
                     R.raw.skill_eli5 to "eli5",
                     R.raw.skill_goutoujunshi to "狗头军师",
+                    R.raw.skill_theme to "theme",
                 )
                 for ((resId, name) in builtins) {
                     val text = resources.openRawResource(resId).readBytes().decodeToString()

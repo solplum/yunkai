@@ -28,9 +28,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +42,8 @@ import com.zhuolin.yunkai.YunkaiApp
 import com.zhuolin.yunkai.model.Conv
 import com.zhuolin.yunkai.store.ConversationRepo
 import com.zhuolin.yunkai.ui.chat.glassBorder
+import com.zhuolin.yunkai.ui.components.VectorChevronIcon
+import com.zhuolin.yunkai.ui.components.opticalRim
 import com.zhuolin.yunkai.ui.theme.GlassTokens
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
 import com.zhuolin.yunkai.ui.theme.TextDark
@@ -73,11 +78,15 @@ fun ArchivedScreen(onBack: () -> Unit) {
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(glass.glassBg)
-                    .border(GlassTokens.BORDER_W.dp, glass.glassBorder, CircleShape)
+                    .opticalRim(CircleShape)
+                    .semantics { contentDescription = "返回" }
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
-            ) { Text("‹", fontSize = 18.sp, color = glass.textHi) }
-            Text("归档", fontSize = 26.sp, color = glass.textHi, fontWeight = FontWeight.Bold)
+            ) {
+                Text("返回", fontSize = 1.sp, color = glass.textHi, modifier = Modifier.alpha(0.01f))
+                VectorChevronIcon(color = glass.textHi, size = 16.dp)
+            }
+            Text("归档", fontSize = 24.sp, color = glass.textHi, fontWeight = FontWeight.Bold)
         }
         Text(
             "归档的会话保留 30 天，到期自动彻底删除；主列表长按会话可归档",
