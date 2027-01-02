@@ -46,6 +46,9 @@ object FloatingBall {
     // 松手判定用 params.y + 偏移换算绝对坐标：updateViewLayout 后立刻 getLocationOnScreen
     // 读到的是上一次 traversal 的帧（滞后 1-2 个触控采样），贴底边界会误判
     private var parentTop = Int.MIN_VALUE
+    private var cachedOriginX = 0
+    private var cachedOriginY = Int.MIN_VALUE
+    @Volatile private var screenBounds: IntArray? = null
     private var themeJob: Job? = null
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var reducedMotion = false
@@ -55,6 +58,22 @@ object FloatingBall {
 
     val isSessionHidden: Boolean get() = sessionHidden
     fun clearSessionHidden() { sessionHidden = false }
+    fun screenBounds(): IntArray? = screenBounds?.copyOf()
+
+    private fun recordBoundsFromParams(params: WindowManager.LayoutParams) {
+        if (cachedOriginY == Int.MIN_VALUE) return
+        val left = cachedOriginX + params.x
+        val top = cachedOriginY + params.y
+        screenBounds = intArrayOf(left - 16, top - 16, left + params.width + 16, top + params.height + 16)
+    }
+
+    private fun recordBoundsFromView(view: android.view.View, params: WindowManager.LayoutParams) {
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        cachedOriginX = loc[0] - params.x
+        cachedOriginY = loc[1] - params.y
+        screenBounds = intArrayOf(loc[0] - 16, loc[1] - 16, loc[0] + params.width + 16, loc[1] + params.height + 16)
+    }
 
     fun show(context: Context, onBallTap: () -> Unit) {
         if (ballView != null) return
@@ -79,7 +98,10 @@ object FloatingBall {
         fun expandX(side: Int) = if (side < 0) 0 else screenW - size
 
         fun safeUpdate() {
-            try { windowManager.updateViewLayout(ball, params) } catch (e: Exception) {}
+            try {
+                windowManager.updateViewLayout(ball, params)
+                recordBoundsFromParams(params)
+            } catch (e: Exception) {}
         }
 
         fun animateX(to: Int) {
@@ -223,9 +245,13 @@ object FloatingBall {
         }
 
         try {
+            ball.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                recordBoundsFromView(v, params)
+            }
             windowManager.addView(ball, params)
             ballView = ball
             wm = windowManager
+            ball.post { recordBoundsFromView(ball, params) }
             val app = (context.applicationContext as? YunkaiApp)
             if (app != null) {
                 themeJob?.cancel()
@@ -272,6 +298,9 @@ object FloatingBall {
         anim = null
         moved = false
         parentTop = Int.MIN_VALUE   // 重绑/旋转后父帧顶可能变化，下次 DOWN 重新懒测
+        cachedOriginX = 0
+        cachedOriginY = Int.MIN_VALUE
+        screenBounds = null
         if (!fromDismiss) BottomGlow.remove()   // unbind/开关路径兜底拆光带；消失路径光带由 release 慢收
     }
 }

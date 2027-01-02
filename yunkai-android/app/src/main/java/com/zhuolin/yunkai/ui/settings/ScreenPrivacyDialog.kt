@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zhuolin.yunkai.YunkaiApp
 import com.zhuolin.yunkai.ui.theme.GlassScheme
 import com.zhuolin.yunkai.ui.theme.GlassTokens
@@ -66,10 +70,23 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var confirmClear by remember { mutableStateOf(false) } // 学习集清空二段确认
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(reload) {
         if (app == null) return@LaunchedEffect
         blacklist = app.configStore.getUserBlacklist()
         learned = app.configStore.getVisionLearned()
+    }
+    DisposableEffect(showAdd, lifecycleOwner) {
+        if (!showAdd) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    apps = withContext(Dispatchers.IO) { enumerateApps(context) }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     AlertDialog(
@@ -133,17 +150,6 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
                                 .filter { it.pkg !in blacklist }
                             if (shown.isEmpty()) {
                                 Text("没有可添加的应用", fontSize = 13.sp, color = TextFaint)
-                                // P15（2026-10-01 真机发现）：HyperOS「获取应用列表」权限新侧载默认拒，
-                                // queryIntentActivities 只回云开自己 → 列表看似"无应用可加"。提示授权路径
-                                //（各版本跳转组件名漂移，只给文字路径不硬跳）。
-                                if (list.size <= 1) {
-                                    Text(
-                                        "只看到云开自己？请在 系统设置→应用设置→应用管理→云开→权限管理 中允许「获取应用列表」，回来后重新打开本页",
-                                        fontSize = 12.sp,
-                                        color = TextFaint,
-                                        modifier = Modifier.padding(top = 6.dp),
-                                    )
-                                }
                             } else {
                                 shown.forEach { a ->
                                     Row(
@@ -168,6 +174,14 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
                                         }
                                     }
                                 }
+                            }
+                            if (list.isEmpty()) {
+                                Text(
+                                    "未读取到其他应用？请在 系统设置→应用设置→应用管理→云开→权限管理 中允许「获取应用列表」，返回本页后会自动刷新",
+                                    fontSize = 12.sp,
+                                    color = TextFaint,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
                             }
                         }
                     }
@@ -216,14 +230,31 @@ private fun appLabel(context: android.content.Context, pkg: String): String = ru
     ).toString()
 }.getOrDefault(pkg)
 
-// 枚举有 launcher 入口的用户应用（系统应用不列），图标转 ARGB Bitmap 供 Compose 显示
+internal fun filterBlacklistCandidatePackages(
+    selfPkg: String,
+    launchables: Set<String>,
+    nonSystemInstalled: Iterable<String>,
+): Set<String> = buildSet {
+    for (pkg in nonSystemInstalled) {
+        if (pkg != selfPkg && pkg in launchables) add(pkg)
+    }
+}
+
+// 枚举有 launcher 入口的用户应用（系统应用与云开自身不列），图标转 ARGB Bitmap 供 Compose 显示
 private fun enumerateApps(context: android.content.Context): List<InstalledApp> {
     val pm = context.packageManager
     val launchables = mutableSetOf<String>()
     pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .forEach { launchables.add(it.activityInfo.packageName) }
-    return pm.getInstalledApplications(0)
-        .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName in launchables }
+    val nonSystem = pm.getInstalledApplications(0)
+        .filter { (it.flags and ApplicationInfo.FLAG_SYSTEM) == 0 }
+    val allowed = filterBlacklistCandidatePackages(
+        selfPkg = context.packageName,
+        launchables = launchables,
+        nonSystemInstalled = nonSystem.map { it.packageName },
+    )
+    return nonSystem
+        .filter { it.packageName in allowed }
         .map { info ->
             val label = runCatching { pm.getApplicationLabel(info).toString() }.getOrDefault(info.packageName)
             val bmp = runCatching {

@@ -159,7 +159,7 @@ class ScreenSenseService : AccessibilityService() {
         }
         if (result is ScreenCaptureResult.Ok) {
             val bmp = result.bitmap
-            if (FrameGrid.isMostlyBlack(bmp.width, bmp.height) { x, y -> bmp.getPixel(x, y) }) {
+            if (FrameGrid.isMostlyBlack(bmp.width, bmp.height, FloatingBall.screenBounds()) { x, y -> bmp.getPixel(x, y) }) {
                 if (!bmp.isRecycled) bmp.recycle()
                 android.util.Log.w("yunkai", "takeScreenshot detected mostly black frame (FLAG_SECURE)")
                 return ScreenCaptureResult.SecureBlocked("截屏画面全黑，疑似防截屏保护 (FLAG_SECURE)")

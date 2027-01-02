@@ -28,6 +28,28 @@ class ScreenPerceptionTest {
         // Bright status/nav bars at top/bottom 6% must not mask a black FLAG_SECURE app body
         assertTrue(FrameGrid.isMostlyBlack(120, 240) { _, y -> if (y < 14 || y > 226) 0xFFFFFFFF.toInt() else 0xFF020202.toInt() })
         assertFalse(FrameGrid.isMostlyBlack(120, 240) { x, _ -> if (x < 60) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() })
+
+        // HyperOS OS4.0 FLAG_SECURE black frame with paper-texture grain (0..19) and an overlay covering >1% of body samples
+        val overlayBounds = intArrayOf(4, 500, 220, 760)
+        val secureWithOverlay: (Int, Int) -> Int = { x, y ->
+            if (x in 20..204 && y in 516..744) {
+                0xFFCCCCCC.toInt()
+            } else {
+                val v = (x * 7 + y * 13) % 20
+                val b = minOf(24, v + 2)
+                (0xFF shl 24) or (v shl 16) or (v shl 8) or b
+            }
+        }
+        assertFalse(FrameGrid.isMostlyBlack(1280, 2772, secureWithOverlay))
+        assertTrue(FrameGrid.isMostlyBlack(1280, 2772, overlayBounds, secureWithOverlay))
+
+        // Real dark-theme screens (#16181B flat or #09090B with minimal UI card band) must NOT trigger FLAG_SECURE takeover
+        assertFalse(FrameGrid.isMostlyBlack(1280, 2772, overlayBounds) { _, _ -> 0xFF16181B.toInt() })
+        assertFalse(
+            FrameGrid.isMostlyBlack(1280, 2772, overlayBounds) { _, y ->
+                if (y in 320..560) 0xFF27272A.toInt() else 0xFF09090B.toInt()
+            },
+        )
     }
 
     @Test

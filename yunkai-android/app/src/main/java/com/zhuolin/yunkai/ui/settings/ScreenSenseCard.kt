@@ -3,11 +3,14 @@ package com.zhuolin.yunkai.ui.settings
 // 屏幕感知卡片（自 SettingsScreen 拆出，门0 W-B4 单文件 500 行收口）：
 // 总开关 + 无障碍状态行（1.5s 轮询）+ 屏蔽应用管理入口 + 悬浮球长期开关。
 // 写入全部挂 appScope（W-B3 同族：页面退出不丢写入）。
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -53,7 +56,10 @@ internal fun ScreenSenseCard() {
         }
     }
     GlassCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
             Text("屏幕感知", fontSize = 15.sp, modifier = Modifier.weight(1f))
             InkSwitch(checked = screenSense, onCheckedChange = { on ->
                 screenSense = on
@@ -82,7 +88,10 @@ internal fun ScreenSenseCard() {
             Text("屏蔽应用管理", fontSize = 14.sp, color = glass.textHi, modifier = Modifier.weight(1f))
             VectorChevronIcon(color = glass.textLow, size = 14.dp, rotationDeg = 180f)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) {
             Text(
                 "无障碍读屏", fontSize = 14.sp, modifier = Modifier.weight(1f),
                 color = if (a11yReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
@@ -188,15 +197,23 @@ internal fun ScreenSenseCard() {
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(onClick = {
-                        val ok = app.virtualDisplayController.requestShizukuPermission()
-                        val msg = if (ok) "已检查/请求 Shizuku 授权" else "未检测到 Shizuku 服务运行"
-                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                    }) { Text("授权 Shizuku", fontSize = 12.sp) }
-                    OutlinedButton(onClick = {
-                        app.virtualDisplayController.copyAdbCommand()
-                        android.widget.Toast.makeText(context, "已复制无线 ADB 助手启动命令", android.widget.Toast.LENGTH_SHORT).show()
-                    }) { Text("复制无线 ADB 命令", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            val ok = app.virtualDisplayController.requestShizukuPermission()
+                            val msg = if (ok) "已检查/请求 Shizuku 授权" else "未检测到 Shizuku 服务运行"
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        border = BorderStroke(1.dp, glass.glassBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = glass.textHi),
+                    ) { Text("授权 Shizuku", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = {
+                            app.virtualDisplayController.copyAdbCommand()
+                            android.widget.Toast.makeText(context, "已复制无线 ADB 助手启动命令", android.widget.Toast.LENGTH_SHORT).show()
+                        },
+                        border = BorderStroke(1.dp, glass.glassBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = glass.textHi),
+                    ) { Text("复制无线 ADB 命令", fontSize = 12.sp) }
                 }
                 if (virtualStatus.displayId > 0) {
                     TextButton(onClick = { app.virtualDisplayController.releaseSession() }) {
