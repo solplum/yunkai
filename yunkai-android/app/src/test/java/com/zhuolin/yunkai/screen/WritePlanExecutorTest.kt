@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.zhuolin.yunkai.screen
 
 import com.zhuolin.yunkai.service.screen.ActionOutcome

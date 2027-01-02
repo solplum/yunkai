@@ -1,7 +1,7 @@
 # 云开（Yunkai）全仓深读与对标 Mika（`wangzan101/Mika`）全景评估与演进方案
 
 > [!NOTE]
-> 本文档沉淀自对云开仓库与 Mika（`wangzan101/Mika`）的只读全景对标评估，并已同步 Phase 0 基线收口状态与 Windows 跨端演进拍板口径。
+> 本文档第一至三节保留早期 Phase 0 对标 Mika（`wangzan101/Mika`）的历史基线快照。截至 `2027-01-02`（`main` @ `2dd7480`），Android Phase 0–2、HarmonyOS Phase H1–H4 与免电脑原生无线 HDC 直连、双端核心引擎物理极限优化（PR #2）以及建筑感极简黑白与 `@theme` 主题系统（PR #3）均已合入 `main`；当前联合体检为 Android `371/371`、HarmonyOS 模拟器 `126/126`，现役架构口径请以根目录 [AGENTS.md](../AGENTS.md) 与双端 `AGENTS.md` / `README.md` 为准。
 
 ---
 
@@ -103,7 +103,7 @@ flowchart LR
 ### 仍留待后续阶段处理的小项
 - `ClickIndicator` 未使用父窗体状态栏偏移修正（HyperOS 约 `~145px` 偏移，留待真机终验实测校准）；
 - 文档附件提取文本已于 Phase 1 补齐 `UNTRUSTED_TOOL_PREFIX` 包裹；
-- 历史遗留单文件超 500 行：`ChatScreen.kt`（545 行，暂未触动）；`SettingsScreen.kt` 已于 Phase 2 拆分 `ModelConfigCard.kt` 后降至 450 行（`<= 500`）。
+- 历史遗留单文件超 500 行：`ChatScreen.kt` 已于 `2027-01-02` PR #3（`2dd7480`）拆分为 `334` 行；`SettingsScreen.kt` 已于 Phase 2 拆分 `ModelConfigCard.kt` 后降至 `450` 行以下（均已满足 `< 500` 行约定）。
 
 ---
 

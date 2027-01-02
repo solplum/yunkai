@@ -1,5 +1,9 @@
 # ═══════════════════════════════════════════════════════════════════
-# yunkai-harmony（云开鸿蒙版）全流程测试清单 v2
+# yunkai-harmony（云开鸿蒙版）全流程测试清单 v2（历史 run-all 清单）
+# 说明（2027-01-02）：现役自动化验证入口已切换为
+#   yunkai-harmony/.agents/skills/verify/scripts/harmony_verify.py
+#   （build / test --suite all 当前运行 126 项 Hypium 用例）。
+# 本文件保留供 docs/mika-evolution-plan.md 历史对照参考。
 # 平台=cli（HarmonyOS 无 run.py 脚本通道）：门1 走 cli 步骤（hvigor 构建/打包/hdc
 # 装机/模拟器 aa test 单测）；门2 由 AI 编排层按下方 ui 步骤驱动模拟器
 # （hdc + uitest uiInput），证据落
@@ -147,13 +151,13 @@ flow:
       # 收起判据（内容级）：三条路径后抽屉面板均消失且**未退出应用**——
       # 无抽屉时按返回会退出应用，屏上应仍是对话页；退出即判 FAIL
 
-    - id: settings_theme_modes        # ⑨ 主题三档：深色即时生效 + 冷启动持久化 + 跟随系统
+    - id: settings_theme_modes        # ⑨ 主题三档：高级黑即时生效 + 冷启动持久化 + 跟随系统
       ui:
         - { action: click, target: "左上角双横线侧边栏拉头" }
         - { action: click, target: "抽屉内齿轮设置钮 ⚙" }
-        - { action: expect_visible, target: "text=主题" }
-        - { action: click, target: "主题档位「深色」" }
-        - { action: expect_visible, target: "text=深色" }         # 档位高亮 + 整屏转暗（截图留证）
+        - { action: expect_visible, target: "text=外观与主题" }
+        - { action: click, target: "主题档位「高级黑」" }
+        - { action: expect_visible, target: "text=高级黑" }         # 档位高亮 + 整屏转暗（截图留证）
         - { action: goto, url: "app://restart" }                  # 冷启动：force-stop + aa start
         - { action: expect_visible, target: "text=想聊点什么？" }   # 系统为浅色时仍深色 = 读档生效
         - { action: click, target: "左上角双横线侧边栏拉头" }

@@ -19,6 +19,7 @@ import org.junit.Test
 
 class PageDiffVerifierTest {
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun TestScope.drain() {
         runCurrent()
         advanceUntilIdle()

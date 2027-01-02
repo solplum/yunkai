@@ -72,7 +72,7 @@ Run the on-device Hypium test suites (`wake` is automatic to prevent error `1010
 python .agents/skills/verify/scripts/harmony_verify.py test --suite LogicTest --evidence-dir out/verify/<run_id> [--target <serial>]
 ```
 
-- `--suite` normalizes `LogicTest` -> `logicTest` (plus `phaseH1Test`, `phaseH2Test`, `phaseH3Test`, `phaseH4Test`, `themeModeTest`, `ActsAbilityTest`, or `all`).
+- `--suite` normalizes `LogicTest` -> `logicTest` (plus `phaseH1Test`, `phaseH2Test`, `phaseH3Test`, `phaseH4Test`, `themeModeTest`, `themeSystemTest`, `ActsAbilityTest`, or `all`; `all` currently runs `126` cases).
 - Fails if `Tests run: 0`, `Failure > 0`, `Error > 0`, or the summary line is missing.
 - Running `aa test` interrupts the foreground `EntryAbility`; re-run `launch` before driving UI features.
 

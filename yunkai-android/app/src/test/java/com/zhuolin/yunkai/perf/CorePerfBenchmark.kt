@@ -177,9 +177,9 @@ class CorePerfBenchmark {
             total > 100_000
         }
         results += measure("page_fp_500_x100", 0.15, "500 nodes x 100", warmup = 2, iters = 7) {
-            var h = 0L
-            repeat(100) { h = h xor PageFingerprintCalc.nodeHash("com.demo.app", nodes500) }
-            h != 0L || true
+            var h = 1L
+            repeat(100) { h = h * 31L + PageFingerprintCalc.nodeHash("com.demo.app", nodes500) }
+            h != 0L
         }
         results += measure("ocr_merge_322x100_x20", 0.30, "322 nodes x 100 spans x 20", warmup = 2, iters = 7) {
             var count = 0

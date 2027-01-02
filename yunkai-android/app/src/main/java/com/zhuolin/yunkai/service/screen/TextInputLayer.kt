@@ -242,6 +242,7 @@ internal class AndroidLayeredTextInput(
 
     private fun canReadClipboard(): Boolean = runCatching {
         val ops = app.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        @Suppress("DEPRECATION")
         val mode = ops.unsafeCheckOpNoThrow("android:read_clipboard", Process.myUid(), app.packageName)
         mode == AppOpsManager.MODE_ALLOWED
     }.getOrDefault(false)

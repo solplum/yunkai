@@ -29,10 +29,10 @@
 | 日常场景 | 云开会怎么做 |
 |---|---|
 | 刷着别的应用想顺手提问 | 点开悬浮球呼出半屏对话直接读屏问答（Android）；HarmonyOS 端定位为桌面助手并支持输入法顶栏唤起（`YunkaiInputMethodAbility`） |
-| "帮我打开某个设置并改好" | 提交动作计划并按规则校验执行，按确认档位暂停确认，动作前后自动对比页面变化（HarmonyOS 端通过 Companion HDC 中继闭环执行） |
+| "帮我打开某个设置并改好" | 提交动作计划并按规则校验执行，按确认档位暂停确认，动作前后自动对比页面变化（HarmonyOS 端支持免电脑无线 HDC 直连，也可走 Companion HDC 中继） |
 | 懒得每次重新交代背景 | 在本地记住你的偏好与常用信息，新对话按需关联，越用越顺手 |
 | 手机里收到长文档看不完 | 在端侧解析 `docx`、`xlsx`、`txt` 或图片（Android 另支持文字型 PDF），再把所需内容发给你配置的模型问答 |
-| 想换种方式学新概念 | 导入自定义 `@技能` 说明书、使用内置 `@eli5` 互动讲解画布，或将成功操作轨迹蒸馏为待审核复用技能 |
+| 想换种方式学新概念或定制外观 | 导入自定义 `@技能` 说明书、使用内置 `@eli5` 互动讲解画布、通过 `@theme` 定制建筑感主题，或将成功操作轨迹蒸馏为待审核复用技能 |
 
 ## 界面预览
 
@@ -75,24 +75,24 @@
 | 多步智能对话（流式输出、随时取消、必应/DeepSeek 双轨联网） | 支持 | 支持 |
 | 多协议模型接入（OpenAI / Anthropic / Gemini，`MAIN`/`VISION`/`LIGHT`/`LONG`） | 支持 | 支持 |
 | 看懂屏幕（分级读屏 + 离线 OCR + 视觉复核 + 动作后页面差分） | 支持 | 支持 ¹ |
-| 安全动手操作（计划校验、三态隐私闸门、三态回执、`UNKNOWN` 崩溃锁） | 支持 | 支持（需 Companion 中继）¹ |
+| 安全动手操作（计划校验、三态隐私闸门、三态回执、`UNKNOWN` 崩溃锁） | 支持 | 支持（原生无线直连 / 可选 Companion 中继）¹ |
 | 免剪贴板安全输入（密码/OTP 拒写、防切窗误写保护） | 支持 | 支持（可选 `云开输入法` 扩展）² |
 | 后台隔离屏（不抢前台、主屏占用拒劫持、隐私事件即时回收） | 支持（Android 14+） | 按 `multi_screen` 探测 / Companion 降级 ¹ |
 | 隐私黑名单与原生隐私保护（银联/支付屏蔽、系统隐私页人工接管） | 支持 | 支持（规则黑名单 + `AVScreenCapture` NAPI 闸门） |
 | 悬浮球、半屏闪问面板与快捷设置磁贴 | 支持 | 不适用（改用应用内桌面 + 输入法顶栏）² |
 | 忆枢本地记忆（本地触发摘要、BM25 检索、三挡隐私管控） | 支持 | 支持 |
-| 技能与画布（`@技能`、自动路由、轨迹蒸馏 SOP、HTML 讲解画布） | 支持 | 支持 |
+| 技能、主题与画布（`@技能`、自动路由、轨迹蒸馏 SOP、`@theme` 定制主题、HTML 画布） | 支持 | 支持 |
 | 鸿蒙生态能力（实况窗降级通知、`WorkScheduler`、A2A `AgentExtension`） | 不适用 | 骨架接入并已通过单元/注册验收 |
 | 端侧文档解析与问答（图片 / txt / docx / xlsx 零三方依赖） | 支持（含文字型 PDF） | 支持（暂不含 PDF） |
 
-> ¹ 商用零售版 HarmonyOS NEXT 不向普通侧载应用开放三方 `AccessibilityExtensionAbility` 与系统级静默截屏/注入权限，因此鸿蒙端通过「`AVScreenCapture` + `CoreVisionKit` + `Companion HDC Relay`（`hdc rport`）+ `@ohos.UiTest`」双轨四协议实现跨应用感知与执行闭环。
+> ¹ 商用零售版 HarmonyOS NEXT 不向普通侧载应用开放三方 `AccessibilityExtensionAbility` 与系统级静默截屏/注入权限，因此鸿蒙端通过「`AVScreenCapture` + `CoreVisionKit` + `NativeHdcDirectTransport`（本机无线调试直连，免电脑；亦可选 `Companion HDC Relay` `hdc rport` 中继）+ `@ohos.UiTest`」双轨四协议实现跨应用感知与执行闭环。
 > ² HarmonyOS NEXT 不向普通应用开放全局悬浮球覆盖窗，鸿蒙端提供可选系统输入法扩展 `YunkaiInputMethodAbility`（键盘顶栏呼出 + `InputClient.insertText` 免剪贴板中文/Emoji/多行输入）。
 
 ## 快速上手
 
 1. 安装或构建应用后，打开 **设置**，选择接口协议（自动 / OpenAI / Anthropic / Gemini），填入你的模型地址、API 密钥与按角色分配的模型名称即可开始对话。
 2. Android 端如需看懂并操作屏幕，在 **设置 → 屏幕感知** 打开总开关，并按引导开启系统无障碍服务。
-3. HarmonyOS 端如需使用免剪贴板中文注入或跨应用执行：可在系统输入法设置中启用 **云开输入法**；跨应用控制需在桌面/伴随端运行 `yunkai-harmony/scripts/hdc_relay.py` 并通过 `hdc rport` 连接。
+3. HarmonyOS 端如需使用免剪贴板中文注入或跨应用执行：可在系统输入法设置中启用 **云开输入法**；跨应用控制可在 **设置** 中填入本机无线调试端口使用免电脑直连（`NativeHdcDirectTransport`），也可在桌面/伴随端运行 `yunkai-harmony/scripts/hdc_relay.py` 并通过 `hdc rport` 连接。
 
 ### 从源码构建
 
@@ -127,7 +127,7 @@ flowchart LR
     Loop --> Memory["忆枢记忆\nBM25 检索 / 摘要 / PrivacyGate"]
     Loop --> Skill["技能与画布\n@技能 / 轨迹蒸馏 SOP / 沙箱 WebView"]
     Loop --> LLM["多协议模型客户端\nOpenAI / Anthropic / Gemini（MAIN/VISION/LIGHT/LONG）"]
-    Screen --> Store[("本地加密存储\nRoom + AndroidKeyStore AES-GCM\nRDB v4 + Preferences + HUKS AES-GCM")]
+    Screen --> Store[("本地加密存储\nRoom v9 + AndroidKeyStore AES-GCM\nRDB v4 + Preferences + HUKS AES-GCM")]
     Memory --> Store
 ```
 
@@ -136,7 +136,7 @@ flowchart LR
 
 ### 测试与向量
 
-- **单元测试**：Android 端声明 **340** 项 JVM `@Test` 用例；HarmonyOS 端声明 **109** 项测试用例（`ohosTest` **108** 项，含 `Logic.test.ets`、`ThemeMode.test.ets`、`PhaseH1.test.ets`、`PhaseH2.test.ets`、`PhaseH3.test.ets`、`PhaseH4.test.ets`、`Ability.test.ets`，已在真机 HUAWEI Pura 70 与 DevEco 模拟器全量实测通过 `108/108`；另含本地单测 `1` 项）。
+- **单元测试与测速**：Android 端 `47` 套、**371** 项 JVM `@Test` 用例（含 `CoreRegressionTest`、`ThemeSystemTest`、`ThemeToolsContractTest`、`DbMigrationChainTest` 及 `YUNKAI_BENCH=1` 触发的 `CorePerfBenchmark` 17 项冻结基准）；HarmonyOS 端 **126** 项 `ohosTest` Hypium 用例（含 `Ability.test.ets`、`Logic.test.ets`、`ThemeMode.test.ets`、`PhaseH1.test.ets`..`PhaseH4.test.ets`、`ThemeSystem.test.ets`，已在 DevEco 模拟器全量实测通过 `126/126`），另附 Node 核心测速 `node yunkai-harmony/scripts/perf_bench.mjs`（17 项）。
 - **双端测试向量**：Android 与 HarmonyOS 共享的 `bm25_cases.json`、`migrate_cases.json`、`privacy_cases.json` 测试向量文件逐字节一致，双端基于同一组用例校验检索与隐私拦截行为。
 - **端到端验收**：支持基于模拟器与真机的全链路脚本验收（`yunkai-harmony/.agents/skills/verify/scripts/harmony_verify.py`），覆盖 HUKS 密文落盘、离线 OCR、隐私闸门、Companion HDC Relay 多屏探测、输入法注册表及生态扩展声明。
 

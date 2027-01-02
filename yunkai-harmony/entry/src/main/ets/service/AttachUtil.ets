@@ -30,7 +30,7 @@ export class AttachUtil {
       const dh: number = Math.max(1, Math.floor(info.size.height * scale));
       const pm: image.PixelMap = await src.createPixelMap({ desiredSize: { width: dw, height: dh } });
       const packer: image.ImagePacker = image.createImagePacker();
-      const buf: ArrayBuffer = await packer.packing(pm, { format: 'image/jpeg', quality: 85 });
+      const buf: ArrayBuffer = await packer.packToData(pm, { format: 'image/jpeg', quality: 85 });
       await pm.release();
       await packer.release();
       return new util.Base64Helper().encodeToStringSync(new Uint8Array(buf));
