@@ -42,36 +42,61 @@ internal object PageFingerprintCalc {
     private const val FNV_PRIME = 0x100000001b3L
 
     fun nodeHash(pkg: String, nodes: List<ScreenNode>): Long {
-        var h = mix(FNV_OFFSET, pkg)
-        for (n in nodes) {
-            h = mix(
-                h,
-                n.cls,
-                if (n.isPassword) "[PWD]" else n.text,
-                n.clickable,
-                n.editable,
-                n.focused,
-                n.checked,
-                n.selected,
-                n.left,
-                n.top,
-                n.right,
-                n.bottom,
-            )
+        var h = mixStr(FNV_OFFSET, pkg)
+        for (i in nodes.indices) {
+            val n = nodes[i]
+            h = mixStr(h, n.cls)
+            h = mixStr(h, if (n.isPassword) "[PWD]" else n.text)
+            h = mixBool(h, n.clickable)
+            h = mixBool(h, n.editable)
+            h = mixBool(h, n.focused)
+            h = mixBool(h, n.checked)
+            h = mixBool(h, n.selected)
+            h = mixInt(h, n.left)
+            h = mixInt(h, n.top)
+            h = mixInt(h, n.right)
+            h = mixInt(h, n.bottom)
         }
         return h
     }
 
-    private fun mix(h0: Long, vararg parts: Any?): Long {
+    private fun mixStr(h0: Long, s: String): Long {
         var h = h0
-        for (p in parts) {
-            val s = p?.toString() ?: "\u0000"
-            for (c in s) {
-                h = (h xor c.code.toLong()) * FNV_PRIME
-            }
-            h = (h xor 0x1fL) * FNV_PRIME
+        for (i in s.indices) {
+            h = (h xor s[i].code.toLong()) * FNV_PRIME
         }
-        return h
+        return (h xor 0x1fL) * FNV_PRIME
+    }
+
+    private fun mixBool(h0: Long, b: Boolean): Long {
+        val h = (h0 xor (if (b) 0x74L else 0x66L)) * FNV_PRIME
+        return (h xor 0x1fL) * FNV_PRIME
+    }
+
+    private fun mixInt(h0: Long, v: Int): Long {
+        var h = h0
+        var n = v.toLong()
+        if (n < 0) {
+            h = (h xor 0x2dL) * FNV_PRIME
+            n = -n
+        }
+        if (n == 0L) {
+            h = (h xor 0x30L) * FNV_PRIME
+            return (h xor 0x1fL) * FNV_PRIME
+        }
+        var div = 1L
+        var tmp = n
+        while (tmp >= 10L) {
+            tmp /= 10L
+            div *= 10L
+        }
+        while (div > 0L) {
+            val d = n / div
+            h = (h xor (0x30L + d)) * FNV_PRIME
+            n -= d * div
+            div /= 10L
+        }
+        return (h xor 0x1fL) * FNV_PRIME
     }
 }
 
