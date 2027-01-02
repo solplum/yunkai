@@ -13,7 +13,7 @@ internal object FrameGrid {
     private const val MIN_CELLS = 3
     private const val PAGE_SHARE = 0.25
     private const val BLACK_SAMPLES = 24
-    private const val BLACK_LEVEL = 8
+    private const val BLACK_LEVEL = 24
 
     fun lumaGrid(width: Int, height: Int, pixel: (Int, Int) -> Int): IntArray {
         val out = IntArray(GRID_W * GRID_H)
@@ -46,18 +46,31 @@ internal object FrameGrid {
         return a.indices.count { abs(a[it] - b[it]) > CELL_DELTA } >= a.size * PAGE_SHARE
     }
 
-    fun isMostlyBlack(width: Int, height: Int, pixel: (Int, Int) -> Int): Boolean {
+    fun isMostlyBlack(width: Int, height: Int, pixel: (Int, Int) -> Int): Boolean =
+        isMostlyBlack(width, height, null, pixel)
+
+    fun isMostlyBlack(
+        width: Int,
+        height: Int,
+        ignoreRect: IntArray?,
+        pixel: (Int, Int) -> Int,
+    ): Boolean {
         if (width <= 1 || height <= 1) return false
         val minX = (width / 20).coerceIn(0, width - 1)
         val maxX = (width - 1 - minX).coerceAtLeast(minX)
         val minY = (height * 8 / 100).coerceIn(0, height - 1)
         val maxY = (height * 92 / 100).coerceIn(minY, height - 1)
+        val hasIgnore = ignoreRect != null && ignoreRect.size == 4
         var dark = 0
-        val total = BLACK_SAMPLES * BLACK_SAMPLES
+        var checked = 0
         for (gy in 0 until BLACK_SAMPLES) {
             for (gx in 0 until BLACK_SAMPLES) {
                 val x = minX + gx * (maxX - minX) / (BLACK_SAMPLES - 1)
                 val y = minY + gy * (maxY - minY) / (BLACK_SAMPLES - 1)
+                if (hasIgnore && x in ignoreRect[0]..ignoreRect[2] && y in ignoreRect[1]..ignoreRect[3]) {
+                    continue
+                }
+                checked++
                 val p = pixel(x, y)
                 val r = p shr 16 and 0xff
                 val g = p shr 8 and 0xff
@@ -65,7 +78,7 @@ internal object FrameGrid {
                 if (r <= BLACK_LEVEL && g <= BLACK_LEVEL && b <= BLACK_LEVEL) dark++
             }
         }
-        return dark * 1000 >= total * 995
+        return checked > 0 && dark * 1000 >= checked * 990
     }
 
     private fun luma(p: Int): Int =

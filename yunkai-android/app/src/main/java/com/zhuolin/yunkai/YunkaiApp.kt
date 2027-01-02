@@ -189,6 +189,7 @@ class YunkaiApp : Application() {
         // 生成轮不再「蒸发」，失败角标+重试钮在会话流里可见（失败原因标注「应用退出」）
         appScope.launch {
             try {
+                runCatching { configStore.load() }
                 messageRepo.failAllPending("生成中断（应用退出）")
                 // 无障碍组件禁用态自愈兜底：重置的两步组件开关若被进程死亡打断，服务卡在
                 // DISABLED——系统无障碍列表从此不显示本 app，用户「去开启也找不到」

@@ -136,7 +136,7 @@ fun InkSwitch(
                 .size(width = thumbW, height = thumbH)
                 .shadow(2.dp, CircleShape, ambientColor = Color(0x28000000), spotColor = Color(0x28000000))
                 .clip(CircleShape)
-                .background(if (checked) glass.onAccent else glass.paperBase)
+                .background(if (checked) glass.onAccent else if (glass.isDark) glass.textHi.copy(alpha = 0.88f) else Color.White)
                 .border(0.5.dp, glass.glassBorder, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
