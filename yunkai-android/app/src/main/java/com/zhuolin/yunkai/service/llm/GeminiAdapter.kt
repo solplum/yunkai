@@ -177,6 +177,11 @@ object GeminiAdapter : ModelAdapter {
                 sawFinishReason = true
                 break
             }
+            val fastText = extractGeminiFastText(payload)
+            if (fastText != null) {
+                output.text(fastText)
+                continue
+            }
             if (readParts(payload, output, calls)) {
                 sawFinishReason = true
             }

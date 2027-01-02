@@ -33,24 +33,48 @@ export class SearchClient {
     '我', '你', '他', '她', '它', '我们', '你们', '吗', '呢', '吧', '啊', '呀',
     '的', '了', '是', '有', '和', '与', '或', '都', '也', '很', '被', '把', '让', '对', '关于'
   ];
+  private static readonly STOPWORDS_RE: RegExp = new RegExp(
+    SearchClient.STOPWORDS.slice().sort((a: string, b: string): number => b.length - a.length).join('|'),
+    'g'
+  );
+  private static readonly PUNCT_RE: RegExp = /[，。？！、：；""''（）《》【】,?!:;'"()[\]{}]/g;
+  private static readonly WS_RE: RegExp = /\s+/g;
+  private static readonly TAG_RE: RegExp = /<[^>]+>/g;
+  private static readonly ENTITY_MAP: Record<string, string> = {
+    '&ensp;': ' ',
+    '&emsp;': ' ',
+    '&nbsp;': ' ',
+    '&amp;': '&',
+    '&lt;': '<',
+    '&gt;': '>',
+    '&quot;': '"',
+    '&#39;': "'",
+    '&middot;': '·',
+    '&#0183;': '·',
+    '&#160;': ' ',
+    '&#183;': '·'
+  };
+  private static readonly ENTITY_ALL_RE: RegExp = /&(?:ensp|emsp|nbsp|amp|lt|gt|quot|middot|#39|#0183|#160|#183|#(\d+));/g;
+  private static readonly BING_BLOCK_RE: RegExp =
+    new RegExp('<li class="b_algo"[\\s\\S]*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>([\\s\\S]*?)</a>[\\s\\S]*?</li>', 'gi');
+  private static readonly BING_SNIP_RE: RegExp = new RegExp('<p[^>]*>([\\s\\S]*?)</p>', 'i');
 
   // 纯函数：自然语言问题 → 空格分隔的关键词串；全被停用词吃掉则回退原句
   static extractKeywords(q: string): string {
-    let t = q.trim();
-    for (let i = 0; i < SearchClient.STOPWORDS.length; i++) {
-      t = t.split(SearchClient.STOPWORDS[i]).join(' ');
-    }
-    // 剥中英文标点，避免「？」等混进搜索词
-    t = t.replace(/[，。？！、：；""''（）《》【】,?!:;'"()[\]{}]/g, ' ');
+    const trimmed = q.trim();
+    if (trimmed === '') { return ''; }
+    SearchClient.STOPWORDS_RE.lastIndex = 0;
+    SearchClient.PUNCT_RE.lastIndex = 0;
+    const t = trimmed.replace(SearchClient.STOPWORDS_RE, ' ').replace(SearchClient.PUNCT_RE, ' ');
     const parts: string[] = [];
     const raw = t.split(/\s+/);
-    for (let i = 0; i < raw.length; i++) {
+    for (let i = 0; i < raw.length && parts.length < 6; i++) {
       if (raw[i] !== '' && parts.indexOf(raw[i]) < 0) {
         parts.push(raw[i]);
       }
     }
-    if (parts.length === 0) { return q.trim(); }
-    return parts.slice(0, 6).join(' ');
+    if (parts.length === 0) { return trimmed; }
+    return parts.join(' ');
   }
 
   // 截断 helper：默认超 200 字截断，DeepSeek 模型长摘要可传参放宽（如 800 字）
@@ -128,29 +152,35 @@ export class SearchClient {
 
   // 实体解码：命名实体 + 数字实体
   static decodeEntities(s: string): string {
-    let t = s
-      .replace(/<[^>]+>/g, '')
-      .replace(/&ensp;/g, ' ').replace(/&emsp;/g, ' ').replace(/&nbsp;/g, ' ')
-      .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&middot;/g, '·')
-      .replace(/&#0183;/g, '·').replace(/&#160;/g, ' ').replace(/&#183;/g, '·');
-    // 剩余数字实体 &#NNNN;
-    t = t.replace(/&#(\d+);/g, (m: string, p1: string): string => {
-      return String.fromCharCode(parseInt(p1, 10));
-    });
-    return t.replace(/\s+/g, ' ').trim();
+    if (s === '') { return ''; }
+    let t = s;
+    if (t.indexOf('<') >= 0) {
+      SearchClient.TAG_RE.lastIndex = 0;
+      t = t.replace(SearchClient.TAG_RE, '');
+    }
+    if (t.indexOf('&') >= 0) {
+      SearchClient.ENTITY_ALL_RE.lastIndex = 0;
+      t = t.replace(SearchClient.ENTITY_ALL_RE, (m: string, digits: string): string => {
+        if (digits !== undefined && digits !== '') {
+          return String.fromCharCode(parseInt(digits, 10));
+        }
+        const mapped = SearchClient.ENTITY_MAP[m];
+        return mapped !== undefined ? mapped : m;
+      });
+    }
+    SearchClient.WS_RE.lastIndex = 0;
+    return t.replace(SearchClient.WS_RE, ' ').trim();
   }
 
   // 纯函数：必应结果页 HTML → SearchHit[]（前 5 条）
   static parseBing(html: string): SearchHit[] {
     const out: SearchHit[] = [];
-    const blockRe = new RegExp('<li class="b_algo"[\\s\\S]*?<h2[^>]*><a[^>]*href="([^"]+)"[^>]*>([\\s\\S]*?)</a>[\\s\\S]*?</li>', 'gi');
-    const snipRe = new RegExp('<p[^>]*>([\\s\\S]*?)</p>', 'i');
-    let m: RegExpExecArray | null = blockRe.exec(html);
+    SearchClient.BING_BLOCK_RE.lastIndex = 0;
+    let m: RegExpExecArray | null = SearchClient.BING_BLOCK_RE.exec(html);
     while (m !== null && out.length < 5) {
       const url: string = m[1];
       const title: string = SearchClient.decodeEntities(m[2]);
-      const snipMatch = snipRe.exec(m[0]);
+      const snipMatch = SearchClient.BING_SNIP_RE.exec(m[0]);
       let snippet = '';
       if (snipMatch !== null) {
         snippet = SearchClient.decodeEntities(snipMatch[1]);
@@ -159,7 +189,7 @@ export class SearchClient {
         const hit: SearchHit = { title: title, url: url, snippet: SearchClient.truncate(snippet) };
         out.push(hit);
       }
-      m = blockRe.exec(html);
+      m = SearchClient.BING_BLOCK_RE.exec(html);
     }
     return out;
   }

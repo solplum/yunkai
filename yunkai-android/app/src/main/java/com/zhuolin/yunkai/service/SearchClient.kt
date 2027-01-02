@@ -52,22 +52,64 @@ class SearchClient(private val cfg: AppConfig) {
             "我", "你", "他", "她", "它", "我们", "你们", "吗", "呢", "吧", "啊", "呀",
             "的", "了", "是", "有", "和", "与", "或", "都", "也", "很", "被", "把", "让", "对", "关于",
         )
+        private val STOPWORDS_BY_FIRST: Map<Char, List<String>> = STOPWORDS
+            .sortedByDescending { it.length }
+            .groupBy { it[0] }
+
+        private fun isPunct(c: Char): Boolean = when (c) {
+            '，', '。', '？', '！', '、', '：', '；', '“', '”', '‘', '’',
+            '（', '）', '《', '》', '【', '】', ',', '?', '!', ':', ';',
+            '\'', '"', '(', ')', '[', ']', '{', '}' -> true
+            else -> false
+        }
 
         // 纯函数：自然语言问题 → 空格分隔的关键词串；全被停用词吃掉则回退原句
         fun extractKeywords(q: String): String {
-            var t = q.trim()
-            for (sw in STOPWORDS) {
-                t = t.split(sw).joinToString(" ")
+            val trimmed = q.trim()
+            if (trimmed.isEmpty()) return ""
+            val n = trimmed.length
+            val parts = ArrayList<String>(6)
+            val wordBuf = StringBuilder()
+            var i = 0
+
+            fun flushWord() {
+                if (wordBuf.isNotEmpty()) {
+                    if (parts.size < 6) {
+                        val w = wordBuf.toString()
+                        if (!parts.contains(w)) parts.add(w)
+                    }
+                    wordBuf.setLength(0)
+                }
             }
-            // 剥中英文标点，避免「？」等混进搜索词
-            t = t.replace(Regex("[，。？！、：；“”‘’（）《》【】,?!:;'\"()\\[\\]{}]"), " ")
-            val parts = mutableListOf<String>()
-            val raw = t.split(Regex("\\s+"))
-            for (w in raw) {
-                if (w.isNotEmpty() && !parts.contains(w)) parts.add(w)
+
+            while (i < n && parts.size < 6) {
+                val c = trimmed[i]
+                if (c.isWhitespace() || isPunct(c)) {
+                    flushWord()
+                    i++
+                    continue
+                }
+                val bucket = STOPWORDS_BY_FIRST[c]
+                var matchedLen = 0
+                if (bucket != null) {
+                    for (sw in bucket) {
+                        if (i + sw.length <= n && trimmed.startsWith(sw, i)) {
+                            matchedLen = sw.length
+                            break
+                        }
+                    }
+                }
+                if (matchedLen > 0) {
+                    flushWord()
+                    i += matchedLen
+                } else {
+                    wordBuf.append(c)
+                    i++
+                }
             }
-            if (parts.isEmpty()) return q.trim()
-            return parts.take(6).joinToString(" ")
+            flushWord()
+            if (parts.isEmpty()) return trimmed
+            return parts.joinToString(" ")
         }
 
         // 截断 helper：默认超 200 字截断，DeepSeek 模型长摘要可传参放宽（如 800 字）
@@ -129,36 +171,101 @@ class SearchClient(private val cfg: AppConfig) {
             hits
         }
 
+        private val TAG_RE: Regex = Regex("<[^>]+>")
+        private val BING_BLOCK_RE: Regex = Regex(
+            "<li class=\"b_algo\"[\\s\\S]*?<h2[^>]*><a[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>[\\s\\S]*?</li>",
+            RegexOption.IGNORE_CASE,
+        )
+        private val BING_SNIP_RE: Regex = Regex("<p[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+
         // 实体解码：命名实体 + 数字实体（顺序与鸿蒙版一致）
         fun decodeEntities(s: String): String {
-            var t = s
-                .replace(Regex("<[^>]+>"), "")
-                .replace("&ensp;", " ").replace("&emsp;", " ").replace("&nbsp;", " ")
-                .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-                .replace("&quot;", "\"").replace("&#39;", "'").replace("&middot;", "·")
-                .replace("&#0183;", "·").replace("&#160;", " ").replace("&#183;", "·")
-            // 剩余数字实体 &#NNNN;
-            t = Regex("&#(\\d+);").replace(t) { m ->
-                val code = m.groupValues[1].toInt()
-                code.toChar().toString()
+            if (s.isEmpty()) return ""
+            var t = if (s.indexOf('<') >= 0) TAG_RE.replace(s, "") else s
+            if (t.indexOf('&') >= 0) {
+                t = decodeEntitiesSinglePass(t)
             }
-            return t.replace(Regex("\\s+"), " ").trim()
+            return collapseWsTrim(t)
+        }
+
+        private fun decodeEntitiesSinglePass(s: String): String {
+            val n = s.length
+            val sb = StringBuilder(n)
+            var i = 0
+            while (i < n) {
+                val c = s[i]
+                if (c == '&') {
+                    val rem = n - i
+                    when {
+                        rem >= 6 && s.startsWith("&ensp;", i) -> { sb.append(' '); i += 6 }
+                        rem >= 6 && s.startsWith("&emsp;", i) -> { sb.append(' '); i += 6 }
+                        rem >= 6 && s.startsWith("&nbsp;", i) -> { sb.append(' '); i += 6 }
+                        rem >= 5 && s.startsWith("&amp;", i) -> { sb.append('&'); i += 5 }
+                        rem >= 4 && s.startsWith("&lt;", i) -> { sb.append('<'); i += 4 }
+                        rem >= 4 && s.startsWith("&gt;", i) -> { sb.append('>'); i += 4 }
+                        rem >= 6 && s.startsWith("&quot;", i) -> { sb.append('"'); i += 6 }
+                        rem >= 5 && s.startsWith("&#39;", i) -> { sb.append('\''); i += 5 }
+                        rem >= 8 && s.startsWith("&middot;", i) -> { sb.append('·'); i += 8 }
+                        rem >= 7 && s.startsWith("&#0183;", i) -> { sb.append('·'); i += 7 }
+                        rem >= 6 && s.startsWith("&#160;", i) -> { sb.append(' '); i += 6 }
+                        rem >= 6 && s.startsWith("&#183;", i) -> { sb.append('·'); i += 6 }
+                        rem >= 4 && s[i + 1] == '#' -> {
+                            var j = i + 2
+                            var code = 0
+                            var overflow = false
+                            while (j < n && s[j] in '0'..'9') {
+                                if (!overflow) {
+                                    val next = code * 10L + (s[j] - '0')
+                                    if (next > 0xFFFFL) overflow = true else code = next.toInt()
+                                }
+                                j++
+                            }
+                            if (!overflow && j > i + 2 && j < n && s[j] == ';') {
+                                sb.append(code.toChar())
+                                i = j + 1
+                            } else {
+                                sb.append('&')
+                                i++
+                            }
+                        }
+                        else -> { sb.append('&'); i++ }
+                    }
+                } else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun collapseWsTrim(s: String): String {
+            val n = s.length
+            val sb = StringBuilder(n)
+            var needSpace = false
+            for (i in 0 until n) {
+                val c = s[i]
+                if (c.isWhitespace()) {
+                    if (sb.isNotEmpty()) needSpace = true
+                } else {
+                    if (needSpace) {
+                        sb.append(' ')
+                        needSpace = false
+                    }
+                    sb.append(c)
+                }
+            }
+            return sb.toString()
         }
 
         // 纯函数：必应结果页 HTML → SearchHit[]（前 5 条）
         fun parseBing(html: String): List<SearchHit> {
             val out = mutableListOf<SearchHit>()
-            val blockRe = Regex(
-                "<li class=\"b_algo\"[\\s\\S]*?<h2[^>]*><a[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>[\\s\\S]*?</li>",
-                RegexOption.IGNORE_CASE,
-            )
-            val snipRe = Regex("<p[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
-            for (m in blockRe.findAll(html)) {
+            for (m in BING_BLOCK_RE.findAll(html)) {
                 if (out.size >= 5) break
                 val url = m.groupValues[1]
                 val title = decodeEntities(m.groupValues[2])
                 var snippet = ""
-                val snipMatch = snipRe.find(m.value)
+                val snipMatch = BING_SNIP_RE.find(m.value)
                 if (snipMatch != null) snippet = decodeEntities(snipMatch.groupValues[1])
                 if (title.isNotEmpty() && url.isNotEmpty()) {
                     out.add(SearchHit(title = title, url = url, snippet = truncate(snippet)))

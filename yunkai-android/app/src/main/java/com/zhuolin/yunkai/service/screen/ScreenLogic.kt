@@ -28,22 +28,25 @@ object ScreenFormat {
 
     // 快照 → 控件清单文本（模型可读 + 坐标可锚定）。密码框只出标记不出值。
     fun format(pkg: String, nodes: List<ScreenNode>, sourceNote: String = ""): String {
-        val sb = StringBuilder()
-        sb.append("当前应用: ").append(pkg)
-        sb.append("（可读文本节点 ").append(nodes.count { it.text.isNotEmpty() }).append(" 个")
-        if (sourceNote.isNotEmpty()) sb.append("，").append(sourceNote)
-        sb.append("）\n")
-        var i = 0
-        for (n in nodes) {
-            i++
-            val t = if (n.isPassword) "[密码框]" else "\"" + n.text + "\""
-            sb.append('[').append(i).append("] ")
-            if (n.cls.isNotEmpty()) sb.append(n.cls).append(' ')
-            sb.append(t).append(" @(").append(n.cx).append(',').append(n.cy).append(')')
-            if (n.clickable) sb.append(" 可点击")
-            sb.append('\n')
+        val body = StringBuilder(nodes.size * 48)
+        var textCount = 0
+        for (i in nodes.indices) {
+            val n = nodes[i]
+            if (n.text.isNotEmpty()) textCount++
+            if (i > 0) body.append('\n')
+            body.append('[').append(i + 1).append("] ")
+            if (n.cls.isNotEmpty()) body.append(n.cls).append(' ')
+            if (n.isPassword) body.append("[密码框]") else body.append('"').append(n.text).append('"')
+            body.append(" @(").append(n.cx).append(',').append(n.cy).append(')')
+            if (n.clickable) body.append(" 可点击")
         }
-        return sb.toString().trimEnd()
+        val header = StringBuilder(pkg.length + sourceNote.length + 32)
+        header.append("当前应用: ").append(pkg)
+        header.append("（可读文本节点 ").append(textCount).append(" 个")
+        if (sourceNote.isNotEmpty()) header.append("，").append(sourceNote)
+        header.append('）')
+        if (body.isNotEmpty()) header.append('\n').append(body)
+        return header.toString()
     }
 }
 
@@ -87,11 +90,12 @@ fun notifySummary(answer: String, max: Int = 60): String {
     return if (t.length <= max) t else t.take(max) + "…"
 }
 
+private val openAppJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+
 // open_app 参数解析：优先 pkg，其次 name（工具层拿 name 做模糊匹配）。非法 JSON 返回空串。
 fun parseOpenAppArg(argsJson: String): String {
     return try {
-        val obj = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
-            .parseToJsonElement(argsJson) as? kotlinx.serialization.json.JsonObject
+        val obj = openAppJson.parseToJsonElement(argsJson) as? kotlinx.serialization.json.JsonObject
         fun s(k: String): String {
             val v = obj?.get(k) as? kotlinx.serialization.json.JsonPrimitive ?: return ""
             return if (v.isString) v.content else ""

@@ -63,6 +63,11 @@ object OpenAiAdapter : ModelAdapter {
             val payload = source.readSseData()
                 ?: throw IOException("流式响应中断（未收到结束标记，内容可能不完整）")
             if (payload == "[DONE]") break
+            val fastText = extractOpenAiFastContent(payload)
+            if (fastText != null) {
+                output.text(fastText)
+                continue
+            }
             val delta = firstChoice(payload)?.obj("delta") ?: continue
             output.thinking(delta.string("reasoning_content")?.takeIf { it.isNotEmpty() } ?: delta.string("reasoning"))
             output.text(delta.string("content"))

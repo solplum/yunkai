@@ -58,7 +58,7 @@ interface PendingAnthropicTool {
   id: string;
   name: string;
   initialInput: string;
-  streamInput: string;
+  streamInputChunks: string[];
 }
 
 class AnthropicStreamParser implements StreamParser {
@@ -121,7 +121,9 @@ class AnthropicStreamParser implements StreamParser {
       if (pendingTool === undefined) {
         continue;
       }
-      const raw = pendingTool.streamInput !== '' ? pendingTool.streamInput : pendingTool.initialInput;
+      const raw = pendingTool.streamInputChunks.length > 0
+        ? pendingTool.streamInputChunks.join('')
+        : pendingTool.initialInput;
       const parsedObj = parseJsonObjectOrNull(raw);
       if (parsedObj === null) {
         throw new Error(`Anthropic 工具调用参数解析失败: ${pendingTool.name}`);
@@ -190,7 +192,7 @@ class AnthropicStreamParser implements StreamParser {
             ? block['id'] as string : `call_${index}`;
           const initialInput = block['input'] !== undefined && block['input'] !== null
             ? JSON.stringify(block['input']) : '{}';
-          this.toolMap.set(index, { id: id, name: name, initialInput: initialInput, streamInput: '' });
+          this.toolMap.set(index, { id: id, name: name, initialInput: initialInput, streamInputChunks: [] });
           if (!this.toolOrder.includes(index)) {
             this.toolOrder.push(index);
           }
@@ -216,7 +218,8 @@ class AnthropicStreamParser implements StreamParser {
         const index = typeof ev['index'] === 'number' ? ev['index'] as number : -1;
         const pendingTool = this.toolMap.get(index);
         if (pendingTool !== undefined) {
-          pendingTool.streamInput += delta['partial_json'] as string;
+          const pj = delta['partial_json'] as string;
+          if (pj.length > 0) { pendingTool.streamInputChunks.push(pj); }
         }
       }
       return false;

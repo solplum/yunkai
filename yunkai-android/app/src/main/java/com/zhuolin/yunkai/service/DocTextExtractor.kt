@@ -1,15 +1,14 @@
 package com.zhuolin.yunkai.service
 
 import java.io.ByteArrayInputStream
+import java.util.TreeMap
 import java.util.zip.ZipInputStream
 
 // 二期文档文本抽取（纯端上）：
-// docx/xlsx 走自研 zip+XML（与鸿蒙 ArkTS 实现同构，零依赖不增包体）；
-// PDF（文字型）走 PdfBox-Android（仅 Android；扫描件/图片型 PDF 与鸿蒙 PDF 挂 backlog）。
-// 抽取失败一律抛异常，由调用方转成"发送前提示"，不静默丢内容。
+// docx/xlsx 走单遍 zip 解压 + 线性 XML 标签扫描（零回溯正则、零重复解压）；
+// PDF（文字型）走 PdfBox-Android（仅 Android）。
 object DocTextExtractor {
 
-    // 统一入口：按文件名后缀分派；未知后缀按 UTF-8 文本处理
     fun extract(fileName: String, bytes: ByteArray): String {
         val lower = fileName.lowercase()
         return when {
@@ -20,7 +19,6 @@ object DocTextExtractor {
         }
     }
 
-    // 读 zip 内某个 entry 的 UTF-8 文本；不存在返回 null
     private fun readZipEntry(bytes: ByteArray, entryName: String): String? {
         ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
             var e = zin.nextEntry
@@ -32,87 +30,175 @@ object DocTextExtractor {
         return null
     }
 
-    // 遍历 zip 内匹配前缀的 entry 名（按名排序，保证 sheet1/2/3 顺序稳定）
-    private fun listZipEntries(bytes: ByteArray, prefix: String, suffix: String): List<String> {
-        val out = mutableListOf<String>()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
-            var e = zin.nextEntry
-            while (e != null) {
-                if (e.name.startsWith(prefix) && e.name.endsWith(suffix)) out.add(e.name)
-                e = zin.nextEntry
+    private fun unescape(s: String): String {
+        val ampIdx = s.indexOf('&')
+        if (ampIdx < 0) return s
+        val n = s.length
+        val sb = StringBuilder(n)
+        sb.append(s, 0, ampIdx)
+        var i = ampIdx
+        while (i < n) {
+            val c = s[i]
+            if (c == '&') {
+                val rem = n - i
+                when {
+                    rem >= 4 && s.startsWith("&lt;", i) -> { sb.append('<'); i += 4 }
+                    rem >= 4 && s.startsWith("&gt;", i) -> { sb.append('>'); i += 4 }
+                    rem >= 6 && s.startsWith("&quot;", i) -> { sb.append('"'); i += 6 }
+                    rem >= 6 && s.startsWith("&apos;", i) -> { sb.append('\''); i += 6 }
+                    rem >= 5 && s.startsWith("&amp;", i) -> { sb.append('&'); i += 5 }
+                    else -> { sb.append('&'); i++ }
+                }
+            } else {
+                sb.append(c)
+                i++
             }
         }
-        return out.sorted()
+        return sb.toString()
     }
 
-    // XML 实体解码（docx/xlsx 正文里的 &amp; &lt; &gt; &quot; &apos;）
-    private fun unescape(s: String): String = s
-        .replace("&lt;", "<").replace("&gt;", ">")
-        .replace("&quot;", "\"").replace("&apos;", "'")
-        .replace("&amp;", "&")
+    // Iterates <tag ...>...</tag> blocks inside xml[rangeStart, rangeEnd) without backtracking regex.
+    // Self-closing <tag .../> elements are skipped cleanly.
+    private inline fun forEachTagBlock(
+        xml: String,
+        rangeStart: Int,
+        rangeEnd: Int,
+        tagName: String,
+        action: (attrStart: Int, attrEnd: Int, bodyStart: Int, bodyEnd: Int) -> Unit,
+    ) {
+        val openNeedle = "<$tagName"
+        val closeNeedle = "</$tagName>"
+        val openLen = openNeedle.length
+        var pos = rangeStart
+        while (pos < rangeEnd) {
+            val start = xml.indexOf(openNeedle, pos)
+            if (start < 0 || start >= rangeEnd) break
+            val afterIdx = start + openLen
+            if (afterIdx >= rangeEnd) break
+            val after = xml[afterIdx]
+            if (after != '>' && after != '/' && !after.isWhitespace()) {
+                pos = afterIdx
+                continue
+            }
+            val gt = xml.indexOf('>', afterIdx)
+            if (gt < 0 || gt >= rangeEnd) break
+            if (xml[gt - 1] == '/') {
+                pos = gt + 1
+                continue
+            }
+            val closeStart = xml.indexOf(closeNeedle, gt + 1)
+            if (closeStart < 0 || closeStart > rangeEnd) break
+            action(afterIdx, gt, gt + 1, closeStart)
+            pos = closeStart + closeNeedle.length
+        }
+    }
+
+    private fun extractTypeAttr(xml: String, attrStart: Int, attrEnd: Int): String {
+        val key = "t=\""
+        var pos = attrStart
+        while (pos < attrEnd) {
+            val idx = xml.indexOf(key, pos)
+            if (idx < 0 || idx >= attrEnd) return ""
+            if (idx == attrStart || xml[idx - 1].isWhitespace()) {
+                val valStart = idx + key.length
+                val valEnd = xml.indexOf('"', valStart)
+                return if (valEnd in valStart..attrEnd) xml.substring(valStart, valEnd) else ""
+            }
+            pos = idx + key.length
+        }
+        return ""
+    }
+
+    private fun appendInnerTagsText(xml: String, bodyStart: Int, bodyEnd: Int, tagName: String, out: StringBuilder) {
+        forEachTagBlock(xml, bodyStart, bodyEnd, tagName) { _, _, tStart, tEnd ->
+            if (tEnd > tStart) {
+                val slice = xml.substring(tStart, tEnd)
+                out.append(unescape(slice))
+            }
+        }
+    }
 
     // ── docx：word/document.xml 里按段落 <w:p> 切，抽段内全部 <w:t> 文本 ──
     fun extractDocx(bytes: ByteArray): String {
         val xml = readZipEntry(bytes, "word/document.xml")
             ?: throw Exception("docx 结构异常：缺少 word/document.xml")
-        val sb = StringBuilder()
-        // 段落：<w:p ...> ... </w:p>（自闭合 <w:p/> 视为空段）
-        val paraRe = Regex("<w:p(?:\\s[^>]*)?>(.*?)</w:p>", RegexOption.DOT_MATCHES_ALL)
-        val textRe = Regex("<w:t(?:\\s[^>]*)?>(.*?)</w:t>", RegexOption.DOT_MATCHES_ALL)
-        for (m in paraRe.findAll(xml)) {
-            val body = m.groupValues[1]
-            val line = textRe.findAll(body).joinToString("") { unescape(it.groupValues[1]) }
-            sb.append(line).append('\n')
+        val sb = StringBuilder(minOf(xml.length, 65_536))
+        forEachTagBlock(xml, 0, xml.length, "w:p") { _, _, bodyStart, bodyEnd ->
+            appendInnerTagsText(xml, bodyStart, bodyEnd, "w:t", sb)
+            sb.append('\n')
         }
         return sb.toString().trim()
     }
 
-    // ── xlsx：xl/sharedStrings.xml 建共享串表，各 sheet 的 <c> 单元格按行拼 ──
+    // ── xlsx：单遍 ZIP 解压读 sharedStrings + 全部 sheet，线性 XML 扫描按行拼 ──
     fun extractXlsx(bytes: ByteArray): String {
-        val shared = mutableListOf<String>()
-        val ssXml = readZipEntry(bytes, "xl/sharedStrings.xml")
-        if (ssXml != null) {
-            // 每个 <si> 是一个字符串（可能由多个 <t> 富文本段组成）
-            val siRe = Regex("<si>(.*?)</si>", RegexOption.DOT_MATCHES_ALL)
-            val tRe = Regex("<t(?:\\s[^>]*)?>(.*?)</t>", RegexOption.DOT_MATCHES_ALL)
-            for (m in siRe.findAll(ssXml)) {
-                shared.add(tRe.findAll(m.groupValues[1]).joinToString("") { unescape(it.groupValues[1]) })
+        var ssXml: String? = null
+        val sheets = TreeMap<String, String>()
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
+            var e = zin.nextEntry
+            while (e != null) {
+                val name = e.name
+                if (name == "xl/sharedStrings.xml") {
+                    ssXml = zin.readBytes().toString(Charsets.UTF_8)
+                } else if (name.startsWith("xl/worksheets/sheet") && name.endsWith(".xml")) {
+                    sheets[name] = zin.readBytes().toString(Charsets.UTF_8)
+                }
+                e = zin.nextEntry
             }
         }
-        val sheets = listZipEntries(bytes, "xl/worksheets/sheet", ".xml")
         if (sheets.isEmpty()) throw Exception("xlsx 结构异常：缺少工作表")
+
+        val shared = ArrayList<String>()
+        val ss = ssXml
+        if (ss != null) {
+            val cellBuf = StringBuilder()
+            forEachTagBlock(ss, 0, ss.length, "si") { _, _, siStart, siEnd ->
+                cellBuf.setLength(0)
+                appendInnerTagsText(ss, siStart, siEnd, "t", cellBuf)
+                shared.add(cellBuf.toString())
+            }
+        }
+
         val sb = StringBuilder()
-        val rowRe = Regex("<row(?:\\s[^>]*)?>(.*?)</row>", RegexOption.DOT_MATCHES_ALL)
-        val cellRe = Regex("<c(?:\\s[^>]*)?>(.*?)</c>", RegexOption.DOT_MATCHES_ALL)
-        val typeRe = Regex("t=\"([^\"]+)\"")
-        val vRe = Regex("<v>(.*?)</v>", RegexOption.DOT_MATCHES_ALL)
-        val isRe = Regex("<is>(.*?)</is>", RegexOption.DOT_MATCHES_ALL)
-        val isTRe = Regex("<t(?:\\s[^>]*)?>(.*?)</t>", RegexOption.DOT_MATCHES_ALL)
-        for ((idx, name) in sheets.withIndex()) {
-            val sheetXml = readZipEntry(bytes, name) ?: continue
-            sb.append("【工作表${idx + 1}】").append('\n')
-            for (row in rowRe.findAll(sheetXml)) {
-                val cells = mutableListOf<String>()
-                for (c in cellRe.findAll(row.groupValues[1])) {
-                    val attrs = c.groupValues[0]
-                    val inner = c.groupValues[1]
-                    val t = typeRe.find(attrs)?.groupValues?.get(1) ?: ""
-                    val v = vRe.find(inner)?.groupValues?.get(1)
-                    val text = when {
-                        t == "s" && v != null -> {
-                            val i = v.trim().toIntOrNull()
-                            if (i != null && i in shared.indices) shared[i] else ""
+        val cellBuf = StringBuilder()
+        var sheetIdx = 0
+        for ((_, sheetXml) in sheets) {
+            sheetIdx++
+            sb.append("【工作表").append(sheetIdx).append("】\n")
+            forEachTagBlock(sheetXml, 0, sheetXml.length, "row") { _, _, rowStart, rowEnd ->
+                var colCount = 0
+                forEachTagBlock(sheetXml, rowStart, rowEnd, "c") { attrStart, attrEnd, cStart, cEnd ->
+                    val t = extractTypeAttr(sheetXml, attrStart, attrEnd)
+                    cellBuf.setLength(0)
+                    when (t) {
+                        "s" -> {
+                            forEachTagBlock(sheetXml, cStart, cEnd, "v") { _, _, vStart, vEnd ->
+                                val idx = sheetXml.substring(vStart, vEnd).trim().toIntOrNull()
+                                if (idx != null && idx in shared.indices) cellBuf.append(shared[idx])
+                            }
                         }
-                        t == "inlineStr" -> {
-                            val isSeg = isRe.find(inner)?.groupValues?.get(1) ?: inner
-                            isTRe.findAll(isSeg).joinToString("") { unescape(it.groupValues[1]) }
+                        "inlineStr" -> {
+                            var foundIs = false
+                            forEachTagBlock(sheetXml, cStart, cEnd, "is") { _, _, isStart, isEnd ->
+                                foundIs = true
+                                appendInnerTagsText(sheetXml, isStart, isEnd, "t", cellBuf)
+                            }
+                            if (!foundIs) appendInnerTagsText(sheetXml, cStart, cEnd, "t", cellBuf)
                         }
-                        v != null -> unescape(v.trim())
-                        else -> ""
+                        else -> {
+                            forEachTagBlock(sheetXml, cStart, cEnd, "v") { _, _, vStart, vEnd ->
+                                val raw = sheetXml.substring(vStart, vEnd).trim()
+                                if (raw.isNotEmpty()) cellBuf.append(unescape(raw))
+                            }
+                        }
                     }
-                    if (text.isNotEmpty()) cells.add(text)
+                    if (cellBuf.isNotEmpty()) {
+                        if (colCount > 0) sb.append('\t')
+                        sb.append(cellBuf)
+                        colCount++
+                    }
                 }
-                if (cells.isNotEmpty()) sb.append(cells.joinToString("\t")).append('\n')
+                if (colCount > 0) sb.append('\n')
             }
             sb.append('\n')
         }

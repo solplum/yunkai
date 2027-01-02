@@ -96,14 +96,12 @@ internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 internal fun JsonObject.array(key: String): List<JsonElement> = (this[key] as? JsonArray).orEmpty()
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-private val jsonNumber = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
-
 // The JSON tree reader can retain unquoted literals. Check those before sending arguments downstream.
 private fun JsonElement.hasValidLiterals(): Boolean = when (this) {
     JsonNull -> true
     is JsonObject -> values.all { it.hasValidLiterals() }
     is JsonArray -> all { it.hasValidLiterals() }
-    is JsonPrimitive -> isString || content == "true" || content == "false" || jsonNumber.matches(content)
+    is JsonPrimitive -> isString || content == "true" || content == "false" || isValidJsonNumber(content)
 }
 
 internal fun JsonElement?.jsonArguments(): String {

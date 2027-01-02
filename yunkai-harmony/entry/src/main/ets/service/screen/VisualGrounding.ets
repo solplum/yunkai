@@ -105,20 +105,55 @@ export class VisualGrounding {
       return out;
     }
     const t = Math.max(1, Math.min(12, Math.round(thickness)));
-    for (let i = 0; i < maxDraw; i++) {
+    // Write 4 border strips directly via Uint32Array (0xFF2D2DFF little-endian RGBA = [255,45,45,255]).
+    const u32 = out.byteOffset % 4 === 0 ? new Uint32Array(out.buffer, out.byteOffset, width * height) : null;
+    const redPx = 0xff2d2dff;
+    const drawCount = Math.min(maxDraw, candidates.length);
+    for (let i = 0; i < drawCount; i++) {
       const rect = candidates[i].bounds;
       const left = Math.max(0, Math.min(width - 1, Math.round(rect.left)));
       const right = Math.max(left, Math.min(width - 1, Math.round(rect.right)));
       const top = Math.max(0, Math.min(height - 1, Math.round(rect.top)));
       const bottom = Math.max(top, Math.min(height - 1, Math.round(rect.bottom)));
-      for (let y = top; y <= bottom; y++) {
-        for (let x = left; x <= right; x++) {
-          if (y < top + t || y > bottom - t || x < left + t || x > right - t) {
+      const topEnd = Math.min(bottom, top + t - 1);
+      const botStart = Math.max(topEnd + 1, bottom - t + 1);
+      const leftEnd = Math.min(right, left + t - 1);
+      const rightStart = Math.max(leftEnd + 1, right - t + 1);
+
+      if (u32 !== null) {
+        for (let y = top; y <= topEnd; y++) {
+          u32.fill(redPx, y * width + left, y * width + right + 1);
+        }
+        for (let y = botStart; y <= bottom; y++) {
+          u32.fill(redPx, y * width + left, y * width + right + 1);
+        }
+        for (let y = topEnd + 1; y < botStart; y++) {
+          const row = y * width;
+          u32.fill(redPx, row + left, row + leftEnd + 1);
+          u32.fill(redPx, row + rightStart, row + right + 1);
+        }
+      } else {
+        for (let y = top; y <= topEnd; y++) {
+          for (let x = left; x <= right; x++) {
             const idx = (y * width + x) * 4;
-            out[idx] = 255;
-            out[idx + 1] = 45;
-            out[idx + 2] = 45;
-            out[idx + 3] = 255;
+            out[idx] = 255; out[idx + 1] = 45; out[idx + 2] = 45; out[idx + 3] = 255;
+          }
+        }
+        for (let y = botStart; y <= bottom; y++) {
+          for (let x = left; x <= right; x++) {
+            const idx = (y * width + x) * 4;
+            out[idx] = 255; out[idx + 1] = 45; out[idx + 2] = 45; out[idx + 3] = 255;
+          }
+        }
+        for (let y = topEnd + 1; y < botStart; y++) {
+          const row = y * width;
+          for (let x = left; x <= leftEnd; x++) {
+            const idx = (row + x) * 4;
+            out[idx] = 255; out[idx + 1] = 45; out[idx + 2] = 45; out[idx + 3] = 255;
+          }
+          for (let x = rightStart; x <= right; x++) {
+            const idx = (row + x) * 4;
+            out[idx] = 255; out[idx + 1] = 45; out[idx + 2] = 45; out[idx + 3] = 255;
           }
         }
       }
@@ -133,33 +168,11 @@ export class VisualGrounding {
     rect: DriverRect,
     thickness: number = 3
   ): Uint8Array {
-    const out = new Uint8Array(rgba.length);
-    out.set(rgba);
-    if (width <= 0 || height <= 0 || out.length < width * height * 4) {
-      return out;
-    }
-    const left = Math.max(0, Math.min(width - 1, Math.round(rect.left)));
-    const right = Math.max(left, Math.min(width - 1, Math.round(rect.right)));
-    const top = Math.max(0, Math.min(height - 1, Math.round(rect.top)));
-    const bottom = Math.max(top, Math.min(height - 1, Math.round(rect.bottom)));
-    const t = Math.max(1, Math.min(12, Math.round(thickness)));
-
-    for (let y = top; y <= bottom; y++) {
-      for (let x = left; x <= right; x++) {
-        const onTop = y < top + t;
-        const onBottom = y > bottom - t;
-        const onLeft = x < left + t;
-        const onRight = x > right - t;
-        if (onTop || onBottom || onLeft || onRight) {
-          const idx = (y * width + x) * 4;
-          out[idx] = 255;
-          out[idx + 1] = 45;
-          out[idx + 2] = 45;
-          out[idx + 3] = 255;
-        }
-      }
-    }
-    return out;
+    const single: ScreenDriverNode = {
+      text: '', cls: '', bounds: rect, cx: 0, cy: 0,
+      clickable: false, editable: false, focused: false, checked: false, selected: false, isPassword: false
+    };
+    return VisualGrounding.drawRedBoxesRgba(rgba, width, height, [single], 1, thickness);
   }
 
   static async rgbaToJpegBase64(rgba: Uint8Array, width: number, height: number): Promise<string> {
@@ -172,25 +185,44 @@ export class VisualGrounding {
     const scale = longest > maxEdge ? maxEdge / longest : 1;
     const dstW = Math.max(1, Math.round(width * scale));
     const dstH = Math.max(1, Math.round(height * scale));
-    let srcBytes = rgba;
+    let buf: ArrayBuffer;
     if (dstW !== width || dstH !== height) {
-      const scaled = new Uint8Array(dstW * dstH * 4);
-      for (let dy = 0; dy < dstH; dy++) {
-        const sy = Math.min(height - 1, Math.floor((dy * height) / dstH));
-        for (let dx = 0; dx < dstW; dx++) {
-          const sx = Math.min(width - 1, Math.floor((dx * width) / dstW));
-          const sOff = (sy * width + sx) * 4;
-          const dOff = (dy * dstW + dx) * 4;
-          scaled[dOff] = rgba[sOff];
-          scaled[dOff + 1] = rgba[sOff + 1];
-          scaled[dOff + 2] = rgba[sOff + 2];
-          scaled[dOff + 3] = rgba[sOff + 3];
+      buf = new ArrayBuffer(dstW * dstH * 4);
+      const dst32 = new Uint32Array(buf);
+      const sxTable = new Int32Array(dstW);
+      for (let dx = 0; dx < dstW; dx++) {
+        sxTable[dx] = Math.min(width - 1, Math.floor((dx * width) / dstW));
+      }
+      if (rgba.byteOffset % 4 === 0 && rgba.byteLength >= width * height * 4) {
+        const src32 = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
+        for (let dy = 0; dy < dstH; dy++) {
+          const syRow = Math.min(height - 1, Math.floor((dy * height) / dstH)) * width;
+          const dRow = dy * dstW;
+          for (let dx = 0; dx < dstW; dx++) {
+            dst32[dRow + dx] = src32[syRow + sxTable[dx]];
+          }
+        }
+      } else {
+        const dst8 = new Uint8Array(buf);
+        for (let dy = 0; dy < dstH; dy++) {
+          const syRow = Math.min(height - 1, Math.floor((dy * height) / dstH)) * width;
+          const dRow = dy * dstW;
+          for (let dx = 0; dx < dstW; dx++) {
+            const sOff = (syRow + sxTable[dx]) * 4;
+            const dOff = (dRow + dx) * 4;
+            dst8[dOff] = rgba[sOff];
+            dst8[dOff + 1] = rgba[sOff + 1];
+            dst8[dOff + 2] = rgba[sOff + 2];
+            dst8[dOff + 3] = rgba[sOff + 3];
+          }
         }
       }
-      srcBytes = scaled;
+    } else if (rgba.byteOffset === 0 && rgba.byteLength === rgba.buffer.byteLength) {
+      buf = rgba.buffer as ArrayBuffer;
+    } else {
+      buf = new ArrayBuffer(rgba.byteLength);
+      new Uint8Array(buf).set(rgba);
     }
-    const buf = new ArrayBuffer(srcBytes.byteLength);
-    new Uint8Array(buf).set(srcBytes);
     const opts: image.InitializationOptions = {
       size: { width: dstW, height: dstH },
       pixelFormat: image.PixelMapFormat.RGBA_8888,

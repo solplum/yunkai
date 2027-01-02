@@ -20,21 +20,25 @@ export class MessageRepo {
   // plain=剥标签纯文本（历史 prompt 与侧栏要点用）；kind='html'|'text' 渲染形态持久化
   static async add(ctx: common.UIAbilityContext, convId: number, role: string,
     content: string, kind: string): Promise<void> {
+    const store = await Db.get(ctx);
     let turnNo: number = 0;
     let plain: string = '';
     if (role === 'assistant') {
-      const existing: Msg[] = await MessageRepo.listByConv(ctx, convId);
-      let maxTurn: number = 0;
-      for (let i = 0; i < existing.length; i++) {
-        const m: Msg = existing[i];
-        if (m.role === 'assistant' && m.turnNo > maxTurn) {
-          maxTurn = m.turnNo;
+      const rs = await store.querySql(
+        "SELECT COALESCE(MAX(turn_no), 0) AS max_turn FROM messages WHERE conversation_id = ? AND role = 'assistant'",
+        [convId]
+      );
+      try {
+        if (rs.goToNextRow()) {
+          turnNo = rs.getLong(rs.getColumnIndex('max_turn')) + 1;
+        } else {
+          turnNo = 1;
         }
+      } finally {
+        rs.close();
       }
-      turnNo = maxTurn + 1;
       plain = HtmlExtractor.stripTags(content);
     }
-    const store = await Db.get(ctx);
     const bucket: relationalStore.ValuesBucket = {
       'conversation_id': convId,
       'role': role,
