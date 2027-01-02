@@ -110,7 +110,6 @@ export function applyThemeMode(ctx: common.Context, mode: string): void {
   AppStorage.setOrCreate('colorMode', effectiveDark(ctx, mode) ? ColorMode.DARK : ColorMode.LIGHT);
 }
 
-// Single entry point for applying theme mode + custom theme + AppStorage tokens.
 export function applySkinAndTheme(
   ctx: common.Context,
   mode: string,

@@ -1,11 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { AgentTool } from './AgentTool';
-import { ConfigStore } from '../../store/ConfigStore';
+import { ConfigStore, CustomThemesUpdateResult } from '../../store/ConfigStore';
 import { THEME_ID_DEFAULT, THEME_LABEL_BASE, THEME_LABEL_DARK, THEME_LABEL_LIGHT } from '../../theme/Schemes';
 import {
   DerivedThemeResult,
+  MAX_THEME_JSON_BYTES,
   ThemeParseResult,
   ThemeSpec,
+  ThemeUpsertResult,
   deriveSkinScheme,
   findCustomTheme,
   normalizeThemeSlug,
@@ -67,6 +69,7 @@ interface DeleteThemePayload {
   deleted: boolean;
   id: string;
   activeThemeId: string;
+  resetToDefault: boolean;
   remainingCount: number;
 }
 
@@ -155,16 +158,19 @@ export class ThemeTools {
   private static buildSaveTheme(ctx: common.Context): AgentTool {
     const tool = new AgentTool();
     tool.name = 'save_theme';
-    tool.description = '校验并保存自定义主题（自动进行 WCAG 2.1 对比度护栏修复）。支持扁平种子字段或 theme_json 字符串；默认立即应用。';
+    tool.description = '校验并保存自定义主题（自动进行 WCAG 2.1 对比度护栏修复）。支持扁平种子字段或 theme_json 字符串；默认 apply=false，如需立即切换请显式传 apply=true。';
     tool.parametersJson = '{"type":"object","properties":{"id":{"type":"string"},"label":{"type":"string"},"mode":{"type":"string"},"description":{"type":"string"},"primary":{"type":"string"},"accent":{"type":"string"},"background":{"type":"string"},"surface":{"type":"string"},"text":{"type":"string"},"mutedText":{"type":"string"},"border":{"type":"string"},"ok":{"type":"string"},"warn":{"type":"string"},"error":{"type":"string"},"codeBg":{"type":"string"},"codeText":{"type":"string"},"inlineCodeText":{"type":"string"},"seeds":{"type":"object"},"overrides":{"type":"object"},"backgroundLayer":{"type":"object"},"theme_json":{"type":"string"},"apply":{"type":"boolean"}}}';
     tool.execute = async (argsJson: string): Promise<string> => {
       try {
+        if (argsJson.length > MAX_THEME_JSON_BYTES) {
+          return themeErr(`参数过大，超过 ${MAX_THEME_JSON_BYTES} 字节上限`);
+        }
         const obj: Record<string, Object> = JSON.parse(argsJson) as Record<string, Object>;
         if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
           return themeErr('参数必须是 JSON 对象');
         }
         const applyVal: Object | undefined = obj['apply'];
-        const shouldApply: boolean = typeof applyVal === 'boolean' ? (applyVal as boolean) : true;
+        const shouldApply: boolean = typeof applyVal === 'boolean' ? (applyVal as boolean) : false;
         const themeJsonVal: Object | undefined = obj['theme_json'];
         const rawSpec: string = (typeof themeJsonVal === 'string' && (themeJsonVal as string).trim() !== '')
           ? (themeJsonVal as string)
@@ -178,17 +184,30 @@ export class ThemeTools {
         const lightRes: DerivedThemeResult = deriveSkinScheme(spec, false);
         const darkRes: DerivedThemeResult = deriveSkinScheme(spec, true);
 
-        const existingJson: string = await ConfigStore.getCustomThemesJson(ctx);
-        const existingList: ThemeSpec[] = parseCustomThemesList(existingJson);
-        const updatedList: ThemeSpec[] = upsertCustomTheme(existingList, spec);
-        const savedJson: string = await ConfigStore.setCustomThemesJson(ctx, JSON.stringify(updatedList));
+        let upsertError: string = '';
+        const updateRes: CustomThemesUpdateResult = await ConfigStore.updateCustomThemes(
+          ctx,
+          (current: ThemeSpec[]): ThemeSpec[] => {
+            const up: ThemeUpsertResult = upsertCustomTheme(current, spec);
+            if (!up.ok) {
+              upsertError = up.error;
+              return current;
+            }
+            return up.list;
+          }
+        );
+        if (upsertError !== '') {
+          return themeErr(upsertError);
+        }
 
         const themeMode: string = ConfigStore.getThemeModeSync(ctx);
-        let activeId: string = await ConfigStore.getActiveThemeId(ctx);
+        let activeId: string = updateRes.activeThemeId;
         if (shouldApply) {
           activeId = spec.id;
           await ConfigStore.setActiveThemeId(ctx, activeId);
-          tryApplyLive(ctx, themeMode, activeId, savedJson);
+          tryApplyLive(ctx, themeMode, activeId, updateRes.customThemesJson);
+        } else if (activeId === spec.id) {
+          tryApplyLive(ctx, themeMode, activeId, updateRes.customThemesJson);
         }
 
         const repairsPayload: SaveRepairsPayload = {
@@ -269,21 +288,28 @@ export class ThemeTools {
         if (normId === '' || normId === THEME_ID_DEFAULT) {
           return themeErr('内置 default 主题不可删除');
         }
-        const customJson: string = await ConfigStore.getCustomThemesJson(ctx);
-        const list: ThemeSpec[] = parseCustomThemesList(customJson);
-        if (findCustomTheme(list, normId) === null) {
+        let notFound: boolean = false;
+        const updateRes: CustomThemesUpdateResult = await ConfigStore.updateCustomThemes(
+          ctx,
+          (current: ThemeSpec[]): ThemeSpec[] => {
+            if (findCustomTheme(current, normId) === null) {
+              notFound = true;
+              return current;
+            }
+            return removeCustomTheme(current, normId);
+          }
+        );
+        if (notFound) {
           return themeErr(`未找到主题「${normId}」`);
         }
-        const nextList: ThemeSpec[] = removeCustomTheme(list, normId);
-        const savedJson: string = await ConfigStore.setCustomThemesJson(ctx, JSON.stringify(nextList));
-        const activeId: string = await ConfigStore.getActiveThemeId(ctx);
         const themeMode: string = ConfigStore.getThemeModeSync(ctx);
-        tryApplyLive(ctx, themeMode, activeId, savedJson);
+        tryApplyLive(ctx, themeMode, updateRes.activeThemeId, updateRes.customThemesJson);
         const delPayload: DeleteThemePayload = {
           deleted: true,
           id: normId,
-          activeThemeId: activeId,
-          remainingCount: nextList.length
+          activeThemeId: updateRes.activeThemeId,
+          resetToDefault: updateRes.resetToDefault,
+          remainingCount: updateRes.count
         };
         return JSON.stringify(delPayload);
       } catch (e) {

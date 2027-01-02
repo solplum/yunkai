@@ -6,7 +6,7 @@ import { TaskOperationRepo } from '../store/TaskOperationRepo';
 import { LlmClient } from '../service/LlmClient';
 import { ThemeTokens } from '../theme/ThemeTokens';
 import { SkinScheme, ARCHITECTURAL_LIGHT, THEME_ID_DEFAULT } from '../theme/Schemes';
-import { parseCustomThemesList, removeCustomTheme } from '../theme/ThemeSpec';
+import { removeCustomTheme } from '../theme/ThemeSpec';
 import { WallpaperLayer } from '../common/WallpaperLayer';
 import {
   MOTION_SYSTEM,
@@ -161,13 +161,13 @@ struct Settings {
   }
 
   private deleteCustomTheme(themeId: string): void {
-    const nextList = removeCustomTheme(parseCustomThemesList(this.customThemesJson), themeId);
-    ConfigStore.setCustomThemesJson(this.ctx(), JSON.stringify(nextList)).then((savedJson: string) => {
-      this.customThemesJson = savedJson;
-      if (this.activeThemeId === themeId) {
-        this.activeThemeId = THEME_ID_DEFAULT;
-      }
-      applySkinAndTheme(this.ctx(), this.themeMode, this.activeThemeId, savedJson);
+    ConfigStore.updateCustomThemes(
+      this.ctx(),
+      (current) => removeCustomTheme(current, themeId)
+    ).then((res) => {
+      this.customThemesJson = res.customThemesJson;
+      this.activeThemeId = res.activeThemeId;
+      applySkinAndTheme(this.ctx(), this.themeMode, res.activeThemeId, res.customThemesJson);
       this.toast('已删除自定义主题');
     });
   }
@@ -408,8 +408,7 @@ struct Settings {
 
         Scroll() {
           Column({ space: 16 }) {
-            // Appearance & Custom Theme Card
-          AppearanceThemeCard({
+            AppearanceThemeCard({
             themeMode: this.themeMode,
             activeThemeId: this.activeThemeId,
             customThemesJson: this.customThemesJson,
@@ -457,7 +456,6 @@ struct Settings {
           }
           .glassCard(this.scheme)
 
-          // API & Multi-Protocol Model Card
           ModelConfigCard({
             scheme: this.scheme,
             apiProtocol: $apiProtocol,
@@ -474,7 +472,6 @@ struct Settings {
             onFetchModels: () => { this.fetchModels(); }
           })
 
-          // Web Search Card
           Column({ space: 12 }) {
             Text('联网搜索').fontSize(16).fontColor(this.scheme.textMid).width('100%')
             Text('搜索源').fontSize(14).fontColor(this.scheme.textHi).width('100%')
@@ -501,7 +498,6 @@ struct Settings {
           }
           .glassCard(this.scheme)
 
-          // Skill Auto-Route Card with InkSwitch
           Column({ space: 8 }) {
             Row({ space: 10 }) {
               Text('技能自动路由').fontSize(15).fontColor(this.scheme.textHi).layoutWeight(1)

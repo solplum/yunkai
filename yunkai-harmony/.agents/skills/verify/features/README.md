@@ -37,7 +37,7 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 ## Features
 
 - [Guide and drawer](./guide-and-drawer.md) covers cold-start `GuidePage`, opening `HistoryDrawer` via the dynamic top-left handle, retired-copy checks, three-way dismissal, and starting a new conversation.
-- [Appearance, theme, and skin](./appearance-theme-skin.md) covers switching `设计` (`通透` / `极光`), `主题` (`跟随系统` / `浅色` / `深色`), cold-start persistence, and `壁纸` controls.
+- [Appearance, theme, and motion](./appearance-theme-skin.md) covers monochrome base modes (`跟随系统` / `高级白` / `高级黑`), `@theme` custom themes (`PlanPicker`), `动效偏好` (`跟随系统` / `完整` / `减弱`), and cold-start persistence.
 - [Skill library](./skill-library.md) covers viewing built-in skills (`eli5`, `狗头军师`), creating a custom skill, paste-importing a `SKILL.md`, and long-press deleting non-builtin skills.
 - [Chat and canvas](./chat-and-canvas.md) covers prompt input and chips, attachment panel, bare LLM replies, `@eli5` canvas card generation, and fullscreen `Canvas` rendering.
 - [Memory (Yishu)](./memory-yishu.md) covers memory privacy gears, task step limits, `MemoryManage` core blocks (`human` / `persona`), and archival search/clear controls.

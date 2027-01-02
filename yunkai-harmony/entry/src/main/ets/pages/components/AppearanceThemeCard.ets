@@ -4,18 +4,66 @@ import { ThemeSpec, deriveSkinScheme, parseCustomThemesList } from '../../theme/
 import { MOTION_FULL, MOTION_REDUCED, MOTION_SYSTEM, THEME_DARK, THEME_LIGHT, THEME_SYSTEM } from '../../common/ThemeMode';
 import { LeafTabOption, LeafTabs, PlanPicker, PlanPickerOption } from './ControlWidgets';
 
+class DerivedCustomItem {
+  public id: string = '';
+  public label: string = '';
+  public paperBase: string = '';
+  public accent: string = '';
+  public glassBg: string = '';
+}
+
 @Component
 export struct AppearanceThemeCard {
-  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @StorageProp('scheme') @Watch('rebuildDerived') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @Prop themeMode: string = THEME_SYSTEM;
   @Prop activeThemeId: string = THEME_ID_DEFAULT;
-  @Prop customThemesJson: string = '[]';
+  @Prop @Watch('rebuildDerived') customThemesJson: string = '[]';
   @Prop reduceMotion: string = MOTION_SYSTEM;
+  @State private derivedItems: DerivedCustomItem[] = [];
+  @State private cachedPlanOptions: PlanPickerOption[] = [];
   onPickThemeMode: (mode: string) => void = (_m: string): void => {};
   onPickActiveTheme: (themeId: string) => void = (_id: string): void => {};
   onDeleteCustomTheme: (themeId: string) => void = (_id: string): void => {};
   onResetTheme: () => void = (): void => {};
   onPickReduceMotion: (mode: string) => void = (_m: string): void => {};
+
+  aboutToAppear(): void {
+    this.rebuildDerived('');
+  }
+
+  private rebuildDerived(_name: string): void {
+    const isDark: boolean = this.scheme.isDark;
+    const customs: ThemeSpec[] = parseCustomThemesList(this.customThemesJson);
+    const items: DerivedCustomItem[] = [];
+    for (let i: number = 0; i < customs.length; i++) {
+      const t: ThemeSpec = customs[i];
+      const derived = deriveSkinScheme(t, isDark);
+      const item: DerivedCustomItem = new DerivedCustomItem();
+      item.id = t.id;
+      item.label = t.label;
+      item.paperBase = derived.scheme.paperBase;
+      item.accent = derived.scheme.accent;
+      item.glassBg = derived.scheme.glassBg;
+      items.push(item);
+    }
+    this.derivedItems = items;
+
+    const plans: PlanPickerOption[] = [];
+    const baseScheme: SkinScheme = SkinScheme.architectural(isDark);
+    plans.push(new PlanPickerOption(
+      THEME_ID_DEFAULT,
+      THEME_LABEL_BASE,
+      isDark ? THEME_LABEL_DARK : THEME_LABEL_LIGHT,
+      baseScheme.paperBase,
+      baseScheme.accent,
+      baseScheme.glassBg
+    ));
+    for (let i: number = 0; i < items.length && plans.length < 3; i++) {
+      const d: DerivedCustomItem = items[i];
+      plans.push(new PlanPickerOption(d.id, d.label, d.id, d.paperBase, d.accent, d.glassBg));
+    }
+    this.cachedPlanOptions = plans;
+  }
 
   private modeTabs(): LeafTabOption[] {
     return [
@@ -31,39 +79,6 @@ export struct AppearanceThemeCard {
       new LeafTabOption(MOTION_FULL, '完整'),
       new LeafTabOption(MOTION_REDUCED, '减弱')
     ];
-  }
-
-  private customList(): ThemeSpec[] {
-    return parseCustomThemesList(this.customThemesJson);
-  }
-
-  private planOptions(): PlanPickerOption[] {
-    const out: PlanPickerOption[] = [];
-    const baseScheme: SkinScheme = this.scheme.isDark
-      ? SkinScheme.architectural(true)
-      : SkinScheme.architectural(false);
-    out.push(new PlanPickerOption(
-      THEME_ID_DEFAULT,
-      THEME_LABEL_BASE,
-      this.scheme.isDark ? THEME_LABEL_DARK : THEME_LABEL_LIGHT,
-      baseScheme.paperBase,
-      baseScheme.accent,
-      baseScheme.glassBg
-    ));
-    const customs: ThemeSpec[] = this.customList();
-    for (let i: number = 0; i < customs.length && out.length < 3; i++) {
-      const t: ThemeSpec = customs[i];
-      const derived = deriveSkinScheme(t, this.scheme.isDark);
-      out.push(new PlanPickerOption(
-        t.id,
-        t.label,
-        t.id,
-        derived.scheme.paperBase,
-        derived.scheme.accent,
-        derived.scheme.glassBg
-      ));
-    }
-    return out;
   }
 
   build() {
@@ -99,19 +114,19 @@ export struct AppearanceThemeCard {
       .alignItems(VerticalAlign.Center)
 
       PlanPicker({
-        options: this.planOptions(),
+        options: this.cachedPlanOptions,
         selected: this.activeThemeId,
         onSelect: (val: string): void => { this.onPickActiveTheme(val); }
       })
 
-      if (this.customList().length > 0) {
+      if (this.derivedItems.length > 0) {
         Column({ space: 6 }) {
-          ForEach(this.customList(), (t: ThemeSpec) => {
+          ForEach(this.derivedItems, (t: DerivedCustomItem) => {
             Row({ space: 8 }) {
               Circle()
                 .width(10)
                 .height(10)
-                .fill(deriveSkinScheme(t, this.scheme.isDark).scheme.accent)
+                .fill(t.accent)
               Column({ space: 1 }) {
                 Text(t.label)
                   .fontSize(13)
@@ -150,7 +165,7 @@ export struct AppearanceThemeCard {
             .borderRadius(12)
             .backgroundColor(this.scheme.glassBgStrong)
             .border({ width: ThemeTokens.BORDER_W, color: t.id === this.activeThemeId ? this.scheme.accent : this.scheme.glassBorderSubtle })
-          }, (t: ThemeSpec) => `${t.id}_${t.label}`)
+          }, (t: DerivedCustomItem) => `${t.id}_${t.label}_${t.id === this.activeThemeId ? 1 : 0}_${this.scheme.isDark ? 1 : 0}_${t.accent}_${t.paperBase}_${t.glassBg}`)
         }
         .width('100%')
       }

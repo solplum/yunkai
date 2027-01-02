@@ -527,11 +527,9 @@ export struct CopyMorphBtn {
     ctx.lineWidth = 1.25;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Front rectangle
     ctx.beginPath();
     ctx.rect(4.5, 4, 6.8, 7.5);
     ctx.stroke();
-    // Back L-bracket
     ctx.beginPath();
     ctx.moveTo(3, 9.2);
     ctx.lineTo(1.8, 9.2);

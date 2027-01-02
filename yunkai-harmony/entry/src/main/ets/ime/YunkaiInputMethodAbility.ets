@@ -40,6 +40,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
   private panel: inputMethodEngine.Panel | null = null;
   private destroyed: boolean = false;
   private modeReadSeq: number = 0;
+  private appearanceReadSeq: number = 0;
 
   private readonly onInputStart = (
     kbController: inputMethodEngine.KeyboardController,
@@ -100,8 +101,13 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
   }
 
   private async syncAppearanceAsync(): Promise<void> {
+    const readSeq = ++this.appearanceReadSeq;
     try {
-      await ConfigStore.syncAppearanceForExtensionFresh(this.context);
+      const scheme = await ConfigStore.syncAppearanceForExtensionFresh(this.context);
+      if (this.destroyed || readSeq !== this.appearanceReadSeq) {
+        return;
+      }
+      AppStorage.setOrCreate('scheme', scheme);
     } catch (_e) {
       // Extension falls back to default architectural scheme on read error.
     }
@@ -212,6 +218,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
   onDestroy(): void {
     this.destroyed = true;
     this.modeReadSeq++;
+    this.appearanceReadSeq++;
     if (this.ability !== null) {
       this.ability.off('inputStart', this.onInputStart);
       this.ability.off('inputStop', this.onInputStop);

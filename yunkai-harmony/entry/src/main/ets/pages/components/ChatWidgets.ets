@@ -1,5 +1,6 @@
 import { LoopEvent } from '../../service/AgentLoop';
 import { SkinScheme, ARCHITECTURAL_LIGHT } from '../../theme/Schemes';
+import { contrastRatioHex } from '../../theme/ThemeColorMath';
 import { ThemeTokens } from '../../theme/ThemeTokens';
 import { BreathOrb, TideProgressOrb, CopyMorphBtn } from './MicroWidgets';
 
@@ -98,8 +99,10 @@ export struct StrokeChecklistBadge {
   private redraw(_name: string): void {
     if (!this.canvasReady || !this.completed) { return; }
     const ctx: CanvasRenderingContext2D = this.checkCtx;
+    const darkInk: number = contrastRatioHex('#0B0B0D', this.scheme.okAccent);
+    const lightInk: number = contrastRatioHex('#FFFFFF', this.scheme.okAccent);
     ctx.clearRect(0, 0, 10, 10);
-    ctx.strokeStyle = '#FFFFFF';
+    ctx.strokeStyle = darkInk >= lightInk ? '#0B0B0D' : '#FFFFFF';
     ctx.lineWidth = 1.65;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
