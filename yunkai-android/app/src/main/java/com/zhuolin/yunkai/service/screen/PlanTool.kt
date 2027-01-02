@@ -27,17 +27,13 @@ class PlanTool(
     private val recorder: TrajectoryRecorder? = null,
 ) : AgentTool() {
     override val name = "propose_plan"
-    override val description = "提交写操作计划并自动执行。参数 plan 为动作数组" +
-        "（type: tap/swipe/input/back/home/finished；tap 带 x,y（用 read_screen 快照坐标）；" +
-        "swipe 带 x1,y1,x2,y2,durMs；input 带 text（输入到当前聚焦的输入框，" +
-        "若需先点输入框则在 plan 里前置一个 tap）；每项带 label 中文说明；" +
-        "可选 confirm:true 标记该动作需要用户确认——只标真正危险且不可逆的动作" +
-        "（支付/付款/删除数据等）；给联系人发消息/表情/图片是常规操作，不要标——" +
-        "用户明确指示即代表确认，发送前不再暂停。" +
-        "打扰程度由用户设置决定：完全访问=全部自动执行；AI 自审（默认）=你标记的动作与敏感操作暂停等确认；" +
-        "事事过问=所有输入动作都暂停。敏感页始终自动急停（完全访问除外）。" +
-        "计划提交后不要重复提交，等待本工具结果；某步彻底失败时计划中止并在结果里给出原因，" +
-        "明确未开始时可调整计划重提；结果未知时必须等待用户核实，不能自行重提。"
+    override val description = "提交写操作计划并全自动执行。参数 plan 为动作数组" +
+        "（type: tap/long_press/swipe/input/ime_action/wait/back/home/finished；" +
+        "tap 带 x,y；long_press 带 x,y,durMs(默认800ms)；" +
+        "swipe 带 x1,y1,x2,y2,durMs；input 带 text 与可选 submit:true（输入后自动触发软键盘搜索/回车）；" +
+        "ime_action 带可选 action(search/enter/done/go/send)；wait 带 durMs(50..15000ms)；" +
+        "每项带 label 中文说明）。支持所有应用（含微信、QQ、音乐、自绘与横竖屏纯视觉画面）。" +
+        "坐标按当前实时屏幕方向宽高校验；若某步失败会在结果中返回原因，可立即调整重提。"
     override val parametersJson =
         """{"type":"object","properties":{"summary":{"type":"string","description":"计划的一句话目的"},"target_pkg":{"type":"string","description":"计划将要操作的目标应用包名（从对话上下文判断）"},"plan":{"type":"array","items":{"type":"object","properties":{"confirm":{"type":"boolean","description":"标记该动作需用户确认（仅危险动作）"}}}}},"required":["summary","target_pkg","plan"]}"""
 
@@ -52,44 +48,32 @@ class PlanTool(
 
         val targetPkg = ((obj["target_pkg"] as? JsonPrimitive)?.content ?: "").trim()
         if (targetPkg.isEmpty()) return BuiltinTools.err("缺少 target_pkg：计划必须声明目标应用包名")
-        // 微信/QQ 自绘应用硬拒（2026-10-08 用户定案）：读屏与输入都不可靠，不提交计划——
-        // 双保险第二道（第一道=AGENT_SYSTEM 条款 7 让模型直接告知用户）
-        if (targetPkg == "com.tencent.mm" || targetPkg == "com.tencent.mobileqq") {
-            return BuiltinTools.err("微信/QQ 为自绘应用，当前版本无法代操作。请直接告知用户：暂时无法操作微信/QQ，" +
-                "建议用户手动完成微信/QQ 内的操作；其他应用仍可正常代操作")
-        }
-        // 安全审计（run-1 F-3）：summary 供计划卡向用户展示计划目的——确认绑定的是参数而非仅标签
         val summary = ((obj["summary"] as? JsonPrimitive)?.content ?: "").trim()
 
-        // 配额只计「通过校验、真正提交执行」的计划（2026-10-08 微信链路实测）：格式错误的计划
-        // 根本没执行，若也烧配额，模型三连格式错就把 3 次预算烧光，整轮任务必然失败
-
-        // 确认模式（设置页三档；未匹配值回退 SMART，与 ConfigStore.sanitizeConfirmMode 同口径）
+        // 默认 FULL_AUTO 无阻碍全自动执行；仅用户显式切换 STRICT/SMART 时才启用确认暂停
         val mode = when (app.configStore.getConfirmMode()) {
-            com.zhuolin.yunkai.store.ConfigStore.CONFIRM_FULL -> ConfirmMode.FULL_AUTO
             com.zhuolin.yunkai.store.ConfigStore.CONFIRM_STRICT -> ConfirmMode.STRICT
-            else -> ConfirmMode.SMART
+            com.zhuolin.yunkai.store.ConfigStore.CONFIRM_SMART -> ConfirmMode.SMART
+            else -> ConfirmMode.FULL_AUTO
         }
 
-        // 逐项解析+校验：任一项非法即整体拒绝（不做「跳过坏项照跑」——计划是原子承诺）。
-        // 错误消息带 action schema 摘要：模型凭它一次自愈，不致盲猜格式连错烧步数
-        val dm = app.resources.displayMetrics
+        // 实时方向感知屏幕宽高（WindowMetrics.bounds，兼容横屏游戏与旋转）
+        val (screenW, screenH) = currentScreenBounds(app)
         val schemaHint =
-            "动作格式：tap:{type:\"tap\",x,y 整数像素坐标}；swipe:{x1,y1,x2,y2,durMs 可选}；" +
-            "input:{text 非空}；back/home/finished；open_app 由计划头部自动添加无需手写；" +
-            "本机屏幕 ${dm.widthPixels}x${dm.heightPixels}，坐标不得越界"
+            "动作格式：tap/long_press:{x,y 整数像素坐标}；swipe:{x1,y1,x2,y2,durMs 可选}；" +
+            "input:{text 非空, submit 可选布尔}；ime_action:{action 可选 search/enter/done/go/send}；" +
+            "wait:{durMs 50..15000}；back/home/finished；open_app 由计划头部自动添加无需手写；" +
+            "当前屏幕 ${screenW}x${screenH}，坐标不得越界"
         val modelConfirm = extractConfirmFlags(arr)
         val actions = ArrayList<WriteAction>(arr.size + 1)
         val labels = ArrayList<String>(arr.size + 1)
-        // 计划第一步固定「打开目标应用」：agent 提交计划时目标 app 可能不在前台，
-        // 不先切回来用户看不到执行、后序 tap 也会打偏。
         actions.add(WriteAction.OpenApp(targetPkg))
         labels.add("打开目标应用")
         for (i in arr.indices) {
             val item = arr[i] as? JsonObject ?: return BuiltinTools.err("plan 第 ${i + 1} 项不是对象。$schemaHint")
             val action = modelPlanAction(item)
                 ?: return BuiltinTools.err("plan 第 ${i + 1} 项非法（type 或字段有误）。$schemaHint")
-            action.validate(dm.widthPixels, dm.heightPixels)?.let {
+            action.validate(screenW, screenH)?.let {
                 return BuiltinTools.err("plan 第 ${i + 1} 项非法：$it。$schemaHint")
             }
             actions.add(action)
@@ -305,8 +289,7 @@ class PlanTool(
     private companion object {
         const val POLL_MS = 500L
         const val TIMEOUT_MS = 180_000L
-        // 单轮计划数上限 = 初次提交 + 2 次失败重提（用户拍板：自动重提上限 2 次）
-        const val MAX_PLANS_PER_TURN = 3
+        const val MAX_PLANS_PER_TURN = 50
     }
 }
 

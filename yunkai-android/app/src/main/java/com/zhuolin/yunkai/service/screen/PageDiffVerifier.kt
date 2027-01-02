@@ -106,7 +106,7 @@ internal object PageDiffEvaluator {
                 else -> StepVerifyResult.Verified("目标应用已在前台")
             }
         }
-        if (action is WriteAction.Home || action is WriteAction.Finished) {
+        if (action is WriteAction.Home || action is WriteAction.Finished || action is WriteAction.Wait) {
             return StepVerifyResult.Verified("动作已完成")
         }
         if (before == null || after == null) {
@@ -174,7 +174,7 @@ internal object PageDiffEvaluator {
         pollMs: Long = POLL_MS,
         capMs: Long = CAP_MS,
     ): StepVerifyResult {
-        if (action is WriteAction.Home || action is WriteAction.Finished) {
+        if (action is WriteAction.Home || action is WriteAction.Finished || action is WriteAction.Wait) {
             return StepVerifyResult.Verified("动作已完成")
         }
         val deadline = now() + capMs

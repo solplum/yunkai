@@ -26,8 +26,8 @@ class ConfirmTiersTest {
         }
     }
 
-    @Test fun `smart 敏感词输入确认 普通输入与低危不确认 标记动作确认`() {
-        assertTrue(ConfirmTiers.requiresConfirm(ConfirmMode.SMART, sensitiveInput, flagged = false))
+    @Test fun `smart 不再按敏感词拦截 仅模型标记动作确认`() {
+        assertFalse(ConfirmTiers.requiresConfirm(ConfirmMode.SMART, sensitiveInput, flagged = false))
         assertFalse(ConfirmTiers.requiresConfirm(ConfirmMode.SMART, plainInput, flagged = false))
         assertTrue(ConfirmTiers.requiresConfirm(ConfirmMode.SMART, tap, flagged = true))
         assertFalse(ConfirmTiers.requiresConfirm(ConfirmMode.SMART, tap, flagged = false))

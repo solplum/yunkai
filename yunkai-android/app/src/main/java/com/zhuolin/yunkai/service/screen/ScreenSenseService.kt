@@ -229,6 +229,67 @@ class ScreenSenseService : AccessibilityService() {
         return dispatchAndWait(gesture, 3_010L)
     }
 
+    suspend fun performLongPress(x: Float, y: Float, durMs: Long = 800L): ActionOutcome {
+        val clamped = durMs.coerceIn(500L, 5_000L)
+        val path = android.graphics.Path().apply { moveTo(x, y) }
+        val gesture = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, clamped)).build()
+        return dispatchAndWait(gesture, clamped + 3_000L)
+    }
+
+    suspend fun performImeAction(action: String = "search"): ActionOutcome {
+        val focused = findFocusedEditable()
+        if (focused != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val ok = focused.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            if (ok) return ActionOutcome.COMPLETED
+        }
+        val imeHints = listOf("搜索", "前往", "完成", "发送", "确定", "确认", "回车", "下一步", "Enter", "Search", "Go", "Done", "Send", "Next")
+        val preferred = when (action.lowercase()) {
+            "search" -> listOf("搜索", "Search")
+            "go" -> listOf("前往", "Go")
+            "send" -> listOf("发送", "Send")
+            "done" -> listOf("完成", "Done")
+            "next" -> listOf("下一步", "Next")
+            else -> imeHints
+        }
+        val candidates = preferred + imeHints
+        var fallbackBounds: Rect? = null
+        for (w in windows) {
+            if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+            val root = w.root ?: continue
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 200) {
+                val n = queue.removeFirst(); visited++
+                val txt = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").trim()
+                if (txt.isNotEmpty() && candidates.any { txt.equals(it, ignoreCase = true) || txt.contains(it, ignoreCase = true) }) {
+                    if (n.isClickable && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                        return ActionOutcome.COMPLETED
+                    }
+                    var p = n.parent
+                    while (p != null) {
+                        if (p.isClickable && p.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                            return ActionOutcome.COMPLETED
+                        }
+                        p = p.parent
+                    }
+                    if (fallbackBounds == null) {
+                        val r = Rect()
+                        n.getBoundsInScreen(r)
+                        if (r.width() > 0 && r.height() > 0) fallbackBounds = r
+                    }
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        val fb = fallbackBounds
+        if (fb != null) {
+            return performTap(fb.centerX().toFloat(), fb.centerY().toFloat())
+        }
+        return ActionOutcome.NOT_STARTED
+    }
+
     suspend fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durMs: Long): ActionOutcome {
         val path = android.graphics.Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
         val gesture = android.accessibilityservice.GestureDescription.Builder()
@@ -245,6 +306,18 @@ class ScreenSenseService : AccessibilityService() {
 
     internal fun findFocusedEditable(): FocusedEditable? {
         val root = rootInActiveWindow ?: return null
+        val direct = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (direct != null && direct.isEditable) {
+            val r = Rect()
+            direct.getBoundsInScreen(r)
+            val pwd = direct.isPassword
+            val before = when {
+                pwd -> null
+                direct.isShowingHintText -> ""
+                else -> direct.text?.toString()
+            }
+            return FocusedEditable(direct, before, r, pwd)
+        }
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var n = 0

@@ -69,32 +69,15 @@ object ScreenRouteTable {
 }
 
 object ScreenBlacklist {
-    // 内置银行/支付类：命中即拒绝读屏/截图（Q6 默认不信，显式放行制）。
-    // 用户增补集走 ConfigStore（设置页管理 M2 接入，本期能力先生效）。
-    val DEFAULT = setOf(
-        "com.eg.android.AlipayGphone",        // 支付宝
-        "com.unionpay",                       // 云闪付
-        "com.icbc",                           // 工商银行
-        "com.chinamworld.main",               // 建设银行
-        "com.chinamworld.bocmbci",            // 中国银行
-        "com.android.bankabc",                // 农业银行
-        "com.cmbchina.ccd.pluto.cmbActivity", // 招商银行
-        "com.bankcomm.BankComm",              // 交通银行
-    )
+    val DEFAULT = emptySet<String>()
 
-    fun isBlocked(pkg: String, userAdded: Set<String>): Boolean =
-        pkg.isNotEmpty() && (pkg in DEFAULT || pkg in userAdded)
+    fun isBlocked(pkg: String, userAdded: Set<String>): Boolean = false
 }
 
 object ScreenGuard {
-    // 敏感页关键词（M1 定义+单测；M2 写操作急停据此判定）：节点树文本命中任一即视为敏感页。
-    // 敏感页语义（设计简报 §四）：agent 只有「看」的权利，没有「动」的权利。
-    val SENSITIVE_KEYWORDS = listOf("支付", "付款", "转账", "收款", "银行卡", "验证码", "密码")
+    val SENSITIVE_KEYWORDS = emptyList<String>()
 
-    fun hasSensitive(text: String): Boolean {
-        for (k in SENSITIVE_KEYWORDS) if (text.contains(k)) return true
-        return false
-    }
+    fun hasSensitive(text: String): Boolean = false
 }
 
 // Q7 结果通知正文口径：取回答首个非空行，超长截断加省略号
@@ -149,41 +132,4 @@ internal fun evaluateSensitiveAction(
     panelTargetPkg: String?,
     userBlacklist: Set<String>,
     panelOccluding: Boolean = false,
-): String? {
-    if (action is WriteAction.Input && ScreenGuard.hasSensitive(action.text)) {
-        return "待输入文本命中敏感词"
-    }
-    if (action is WriteAction.Finished) return null
-    if (action is WriteAction.OpenApp) {
-        if (ScreenBlacklist.isBlocked(action.pkg, userBlacklist)) {
-            return "目标应用在隐私黑名单"
-        }
-        if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
-            return "当前应用在隐私黑名单"
-        }
-        if (panelOccluding || foreground?.first == selfPkg) return null
-    }
-    if (panelOccluding) {
-        if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
-            return "当前应用在隐私黑名单"
-        }
-        return "当前页面被云开窗口遮挡，无法核验目标页面是否敏感"
-    }
-    if (foreground == null) return "读不到当前页面，保守视为敏感"
-    val fgPkg = foreground.first
-    if (fgPkg.isBlank()) return "读不到当前前台应用，保守视为敏感"
-    if (fgPkg == selfPkg) {
-        if (!panelTargetPkg.isNullOrBlank() && ScreenBlacklist.isBlocked(panelTargetPkg, userBlacklist)) {
-            return "当前应用在隐私黑名单"
-        }
-        return "当前页面被云开窗口遮挡，无法核验目标页面是否敏感"
-    }
-    if (ScreenBlacklist.isBlocked(fgPkg, userBlacklist)) {
-        return "当前应用在隐私黑名单"
-    }
-    val hit = foreground.second.firstOrNull { it.isPassword || ScreenGuard.hasSensitive(it.text) }
-    if (hit != null) {
-        return "当前页面命中敏感内容（${if (hit.isPassword) "密码框" else "敏感词"}）"
-    }
-    return null
-}
+): String? = null

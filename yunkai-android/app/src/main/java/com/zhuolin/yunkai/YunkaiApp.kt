@@ -62,22 +62,7 @@ class YunkaiApp : Application() {
                     ?: return@sens "读不到当前页面（无障碍未开启），保守视为敏感"
                 if (virtualTrack) {
                     if (action is com.zhuolin.yunkai.service.screen.WriteAction.OpenApp) {
-                        val userBl = configStore.getUserBlacklist()
-                        if (com.zhuolin.yunkai.service.screen.ScreenBlacklist.isBlocked(action.pkg, userBl)) {
-                            return@sens "目标应用在隐私黑名单"
-                        }
-                        val curSession = virtualDisplayController.currentSession() ?: return@sens null
-                        val curFg = svc.readDisplay(curSession.displayId)
-                            ?: virtualDisplayController.topPackage(curSession)?.let { it to emptyList() }
-                            ?: return@sens null
-                        return@sens com.zhuolin.yunkai.service.screen.evaluateSensitiveAction(
-                            action = action,
-                            selfPkg = packageName,
-                            foreground = curFg,
-                            panelTargetPkg = null,
-                            userBlacklist = userBl,
-                            panelOccluding = false,
-                        )
+                        return@sens null
                     }
                     val snap = virtualDisplayController.currentSession()
                         ?: return@sens "后台独立屏未就绪或连接已断开，保守拦截"
@@ -126,11 +111,28 @@ class YunkaiApp : Application() {
                         com.zhuolin.yunkai.service.screen.ClickIndicator.show(svc, action.x, action.y)
                         svc.performTap(action.x.toFloat(), action.y.toFloat())
                     }
+                    is com.zhuolin.yunkai.service.screen.WriteAction.LongPress -> {
+                        com.zhuolin.yunkai.service.screen.ClickIndicator.show(svc, action.x, action.y)
+                        svc.performLongPress(action.x.toFloat(), action.y.toFloat(), action.durMs)
+                    }
                     is com.zhuolin.yunkai.service.screen.WriteAction.Swipe -> {
                         com.zhuolin.yunkai.service.screen.ClickIndicator.show(svc, action.x2, action.y2)
                         svc.performSwipe(action.x1.toFloat(), action.y1.toFloat(), action.x2.toFloat(), action.y2.toFloat(), action.durMs)
                     }
-                    is com.zhuolin.yunkai.service.screen.WriteAction.Input -> layeredTextInput.input(action.text)
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Input -> {
+                        val res = layeredTextInput.input(action.text)
+                        if (res == ActionOutcome.COMPLETED && action.submit) {
+                            kotlinx.coroutines.delay(150)
+                            svc.performImeAction("search")
+                        }
+                        res
+                    }
+                    is com.zhuolin.yunkai.service.screen.WriteAction.ImeAction ->
+                        svc.performImeAction(action.action)
+                    is com.zhuolin.yunkai.service.screen.WriteAction.Wait -> {
+                        kotlinx.coroutines.delay(action.durMs.coerceIn(50L, 15_000L))
+                        ActionOutcome.COMPLETED
+                    }
                     is com.zhuolin.yunkai.service.screen.WriteAction.OpenApp -> {
                         val afterConfirmation = writePlanExecutor.resumedFromPause
                         when (chooseTargetLaunch(action.pkg, svc.activeActionPackage(), afterConfirmation)) {

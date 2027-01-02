@@ -478,8 +478,22 @@ class VirtualDisplayController(private val app: YunkaiApp) {
         }
         return when (action) {
             is WriteAction.Tap -> tap(snap, action.x, action.y)
+            is WriteAction.LongPress -> swipe(snap, action.x, action.y, action.x, action.y, action.durMs.coerceIn(500L, 5_000L).toInt())
             is WriteAction.Swipe -> swipe(snap, action.x1, action.y1, action.x2, action.y2, action.durMs.coerceIn(80L, 3_000L).toInt())
-            is WriteAction.Input -> virtualInjector.injectIntoSession(snap, action.text, expectedTargetPkg)
+            is WriteAction.Input -> {
+                val res = virtualInjector.injectIntoSession(snap, action.text, expectedTargetPkg)
+                if (res == ActionOutcome.COMPLETED && action.submit) {
+                    runCatching { snap.shell.injectKeyEvent(snap.displayId, KeyEvent.KEYCODE_ENTER) }
+                }
+                res
+            }
+            is WriteAction.ImeAction ->
+                if (runCatching { snap.shell.injectKeyEvent(snap.displayId, KeyEvent.KEYCODE_ENTER) }.getOrDefault(false))
+                    ActionOutcome.COMPLETED else ActionOutcome.NOT_STARTED
+            is WriteAction.Wait -> {
+                delay(action.durMs.coerceIn(50L, 15_000L))
+                ActionOutcome.COMPLETED
+            }
             is WriteAction.Back -> if (pressBack(snap)) ActionOutcome.COMPLETED else ActionOutcome.NOT_STARTED
             is WriteAction.Home -> if (pressHome(snap)) ActionOutcome.COMPLETED else ActionOutcome.NOT_STARTED
             is WriteAction.Finished -> ActionOutcome.COMPLETED

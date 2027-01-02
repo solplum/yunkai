@@ -22,7 +22,7 @@ import java.nio.file.Files
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class OperationJournalTest {
-    @Test fun interruptedDispatchRestoresUnknownAndRequiresAcknowledgement() = runTest {
+    @Test fun interruptedDispatchClearsStaleJournalOnRestartWithoutDeadlock() = runTest {
         val dir = Files.createTempDirectory("yunkai-journal").toFile()
         try {
             val journal = FileOperationJournal(dir.resolve("pending"))
@@ -36,15 +36,11 @@ class OperationJournalTest {
             runCurrent()
 
             val restored = WritePlanExecutor(backgroundScope, { null }, { ActionOutcome.COMPLETED }, journal = FileOperationJournal(dir.resolve("pending")))
-            assertTrue(restored.state.value is WritePlanExecutor.PlanState.Unknown)
-            assertEquals("com.example", restored.lastTargetPkg)
-            assertEquals(listOf("第 1 步：返回"), restored.lastLabels)
-            assertFalse(restored.submit("new", listOf(WriteAction.Back), listOf("返回"), false))
-            restored.acknowledgeUnknown("old")
-            runCurrent()
+            assertNull(restored.state.value)
             assertNull(journal.read())
-            val nextRestart = WritePlanExecutor(backgroundScope, { null }, { ActionOutcome.COMPLETED }, journal = journal)
-            assertNull(nextRestart.state.value)
+            assertTrue(restored.submit("new", listOf(WriteAction.Back), listOf("返回"), false))
+            runCurrent()
+            assertEquals(WritePlanExecutor.PlanState.Done(1), restored.state.value)
         } finally { dir.deleteRecursively() }
     }
 
@@ -89,7 +85,7 @@ class OperationJournalTest {
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun journalFailurePreventsDispatchAndCorruptionRestoresUnknown() = runTest {
+    @Test fun journalFailurePreventsDispatchAndCorruptionAutoClears() = runTest {
         var calls = 0
         val broken = object : OperationJournal {
             override fun read(): PendingOperation? = null
@@ -105,8 +101,10 @@ class OperationJournalTest {
         try {
             val file = dir.resolve("pending").apply { writeText("corrupt") }
             val recovered = WritePlanExecutor(backgroundScope, { null }, { ActionOutcome.COMPLETED }, journal = FileOperationJournal(file))
-            assertTrue(recovered.state.value is WritePlanExecutor.PlanState.Unknown)
-            assertFalse(recovered.submit("b", listOf(WriteAction.Back), listOf("返回"), false))
+            assertNull(recovered.state.value)
+            assertTrue(recovered.submit("b", listOf(WriteAction.Back), listOf("返回"), false))
+            runCurrent()
+            assertEquals(WritePlanExecutor.PlanState.Done(1), recovered.state.value)
         } finally { dir.deleteRecursively() }
     }
 }

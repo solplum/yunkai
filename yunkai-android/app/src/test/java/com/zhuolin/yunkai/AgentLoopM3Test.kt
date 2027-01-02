@@ -181,10 +181,12 @@ class AgentLoopM3Test {
 
     @Test
     fun `sanitizeMaxSteps 非法值收敛默认`() {
-        assertEquals(25, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(null))
-        assertEquals(25, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(30))
-        assertEquals(25, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(-1))
+        assertEquals(50, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(null))
+        assertEquals(50, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(30))
+        assertEquals(50, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(-1))
         assertEquals(10, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(10))
+        assertEquals(25, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(25))
         assertEquals(50, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(50))
+        assertEquals(100, com.zhuolin.yunkai.store.ConfigStore.sanitizeMaxSteps(100))
     }
 }

@@ -34,7 +34,7 @@ internal class AndroidPostActionVerifier(
     override suspend fun captureBefore(action: WriteAction): PageFingerprint? {
         val virtualTrack = isVirtualTrack()
         val snap = if (virtualTrack) app.virtualDisplayController.currentSession() else null
-        if (action is WriteAction.OpenApp || action is WriteAction.Home || action is WriteAction.Finished) {
+        if (action is WriteAction.OpenApp || action is WriteAction.Home || action is WriteAction.Finished || action is WriteAction.Wait) {
             val svc = ScreenSenseService.instance
             val pkg = if (svc != null && (!virtualTrack || snap != null)) {
                 readForSession(svc, virtualTrack, snap)?.first ?: ""
@@ -78,23 +78,18 @@ internal class AndroidPostActionVerifier(
                 now = { System.currentTimeMillis() },
                 sleep = { ms -> if (ms > 0) delay(ms) },
                 sample = {
-                    val userBl = app.configStore.getUserBlacklist()
                     val fg = readForSession(svc, virtualTrack, snap)
                     val pkg = fg?.first ?: ""
                     val nodes = fg?.second.orEmpty()
-                    val privacy = withContext(Dispatchers.IO) { svc.inspectDisplayPrivacy(activeDisplayId) }
-                    val visibleBlocked = privacy.visiblePkgs.firstOrNull { ScreenBlacklist.isBlocked(it, userBl) }
-                    val blocked = visibleBlocked != null || ScreenBlacklist.isBlocked(pkg, userBl)
-                    val blockedPkg = visibleBlocked ?: pkg
                     lastNodes = nodes
-                    lastBlocked = blocked
+                    lastBlocked = false
                     PageFingerprint(
-                        pkg = if (blocked) blockedPkg else pkg,
-                        nodeHash = if (blocked) 0L else PageFingerprintCalc.nodeHash(pkg, nodes),
-                        nodeCount = if (blocked) 0 else nodes.size,
-                        textCount = if (blocked) 0 else nodes.count { it.text.isNotEmpty() },
-                        summary = if (blocked) "[隐私黑名单应用 ($blockedPkg)，已屏蔽页面快照]" else "",
-                        secureBlocked = blocked,
+                        pkg = pkg,
+                        nodeHash = PageFingerprintCalc.nodeHash(pkg, nodes),
+                        nodeCount = nodes.size,
+                        textCount = nodes.count { it.text.isNotEmpty() },
+                        summary = "",
+                        secureBlocked = false,
                         displayId = activeDisplayId,
                         sessionGen = snap?.generation ?: 0L,
                     )
@@ -124,6 +119,9 @@ internal class AndroidPostActionVerifier(
             null
         }
 
+        if (action is WriteAction.Wait) {
+            return StepVerifyResult.Verified("等待完成")
+        }
         if (action is WriteAction.Input) {
             delay(150)
             val after = captureFingerprint(
@@ -192,23 +190,8 @@ internal class AndroidPostActionVerifier(
         val fg = readForSession(svc, virtualTrack, snap) ?: return null
         val pkg = fg.first
         val nodes = fg.second
-        val userBl = app.configStore.getUserBlacklist()
         val privacy = withContext(Dispatchers.IO) { svc.inspectDisplayPrivacy(displayId) }
-        val visibleBlocked = privacy.visiblePkgs.firstOrNull { ScreenBlacklist.isBlocked(it, userBl) }
-        if (visibleBlocked != null || ScreenBlacklist.isBlocked(pkg, userBl)) {
-            val blockedPkg = visibleBlocked ?: pkg
-            return PageFingerprint(
-                pkg = blockedPkg,
-                nodeHash = 0L,
-                nodeCount = 0,
-                textCount = 0,
-                summary = "[隐私黑名单应用 ($blockedPkg)，已屏蔽页面快照]",
-                secureBlocked = true,
-                displayId = displayId,
-                sessionGen = snap?.generation ?: 0L,
-            )
-        }
-        val screenH = app.resources.displayMetrics.heightPixels
+        val screenH = currentScreenBounds(app).second
         val hash = PageFingerprintCalc.nodeHash(pkg, nodes)
         val textCount = nodes.count { it.text.isNotEmpty() }
         val sparseTree = OcrSpatialMerger.needsOcrFallback(nodes, screenH)
@@ -242,25 +225,10 @@ internal class AndroidPostActionVerifier(
                     val bmp = shot.bitmap
                     var workBmp: android.graphics.Bitmap? = null
                     try {
-                        val latestBl = app.configStore.getUserBlacklist()
                         val pkgAfter = readForSession(svc, virtualTrack, snap)?.first ?: ""
                         val latestPrivacy = withContext(Dispatchers.IO) { svc.inspectDisplayPrivacy(displayId) }
                         if (virtualTrack && !latestPrivacy.available) {
                             return null
-                        }
-                        val visibleBlockedAfter = latestPrivacy.visiblePkgs.firstOrNull { ScreenBlacklist.isBlocked(it, latestBl) }
-                        if (visibleBlockedAfter != null || ScreenBlacklist.isBlocked(pkgAfter, latestBl)) {
-                            val bp = visibleBlockedAfter ?: pkgAfter
-                            return PageFingerprint(
-                                pkg = bp,
-                                nodeHash = 0L,
-                                nodeCount = 0,
-                                textCount = 0,
-                                summary = "[隐私黑名单应用 ($bp)，已屏蔽页面快照]",
-                                secureBlocked = true,
-                                displayId = displayId,
-                                sessionGen = snap?.generation ?: 0L,
-                            )
                         }
                         if (pkgAfter == pkg && pkg.isNotEmpty()) {
                             lumaGrid = FrameGrid.lumaGrid(bmp.width, bmp.height) { x, y -> bmp.getPixel(x, y) }

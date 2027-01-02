@@ -144,12 +144,10 @@ data class AppConfig(
     var searchMode: String = "auto",
     var searchProvider: String = "bing", // bing(免key爬取) | deepseek
     var searchApiKey: String = "",
-    // 忆枢隐私挡位（协议 §2/§5，wire 字符串 strict|standard|free）：
-    // 默认 strict，未匹配回退 strict（PrivacyGate.Gear.fromWire）；M1c 进设置 UI，本期只加存储字段
-    var memoryGear: String = "strict",
-    // 忆枢任务步数三档（协议 §2 MAX_STEPS_OPTIONS 10/25/50，默认 25）：M3 进设置 UI；
-    // 非法值由 ConfigStore.load 收敛回默认
-    var maxSteps: Int = 25,
+    // 忆枢隐私挡位（默认 free 避免偏好误脱敏；显式设置 strict/standard 仍生效）
+    var memoryGear: String = "free",
+    // 任务步数默认档（10/25/50/100，默认 50 支持长链路自主探索）
+    var maxSteps: Int = 50,
     var apiProtocol: String = "auto",
     var visionModel: String = "",
     var lightModel: String = "",

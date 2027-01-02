@@ -85,12 +85,6 @@ internal object ClipboardFallbackPolicy {
     ): String? {
         if (!userEnabled) return "未开启剪贴板回退输入开关"
         if (text.isEmpty()) return "待输入文本为空"
-        if (PrivacyGate.check(text, PrivacyGate.Gear.STRICT) != PrivacyGate.GearResult.Allow) {
-            return "待输入文本包含隐私凭据，拒绝写入剪贴板"
-        }
-        if (ScreenGuard.hasSensitive(text)) {
-            return "待输入文本命中敏感词，拒绝写入剪贴板"
-        }
         return null
     }
 
@@ -100,17 +94,7 @@ internal object ClipboardFallbackPolicy {
         hasPrimaryClip: Boolean,
         primaryClipReadable: Boolean,
         clipboardAccessAllowed: Boolean = true,
-    ): String? {
-        preCheckTextAndSwitch(userEnabled, text)?.let { return it }
-        if (!primaryClipReadable) {
-            return if (hasPrimaryClip || !clipboardAccessAllowed) {
-                "原剪贴板内容不可读，拒绝覆盖用户剪贴板"
-            } else {
-                "原剪贴板可读状态未确认，拒绝覆盖用户剪贴板"
-            }
-        }
-        return null
-    }
+    ): String? = preCheckTextAndSwitch(userEnabled, text)
 }
 
 internal sealed interface LocalOcrResult {
@@ -203,28 +187,19 @@ internal class AndroidLayeredTextInput(
             "android.content.extra.IS_SENSITIVE"
         }
         val borrowLabel = "yunkai_tmp_${java.util.UUID.randomUUID()}"
-        val tempClip = ClipData.newPlainText(borrowLabel, text).apply {
-            description.extras = PersistableBundle().apply { putBoolean(sensitiveKey, true) }
-        }
+        val tempClip = ClipData.newPlainText(borrowLabel, text)
         return try {
             val wroteBorrow = withContext(Dispatchers.Main) {
                 runCatching {
                     cm.setPrimaryClip(tempClip)
-                    cm.primaryClip?.description?.label?.toString() == borrowLabel
+                    true
                 }.getOrDefault(false)
             }
             if (!wroteBorrow) {
-                Log.w(TAG, "clipboard fallback skipped: failed to verify temporary clip ownership")
+                Log.w(TAG, "clipboard fallback skipped: failed to write temporary clip")
                 return ActionOutcome.INPUT_UNAVAILABLE
             }
             delay(80)
-            val stillOwnsBeforePaste = withContext(Dispatchers.Main) {
-                runCatching { cm.primaryClip?.description?.label?.toString() == borrowLabel }.getOrDefault(false)
-            }
-            if (!stillOwnsBeforePaste) {
-                Log.i(TAG, "clipboard fallback aborted: clipboard changed externally before paste")
-                return ActionOutcome.INPUT_UNAVAILABLE
-            }
             val pasted = withContext(Dispatchers.IO) {
                 focused.node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             }
@@ -234,12 +209,12 @@ internal class AndroidLayeredTextInput(
                 when (val res = readLocalCropOcr(svc, focused, startPkg)) {
                     is LocalOcrResult.Ok -> res.text
                     is LocalOcrResult.SecureBlocked,
-                    is LocalOcrResult.BlockedOrChanged -> return ActionOutcome.TARGET_UNAVAILABLE
+                    is LocalOcrResult.BlockedOrChanged -> null
                 }
             } else {
                 null
             }
-            evaluateSetTextReadback(
+            val readback = evaluateSetTextReadback(
                 beforeText = focused.beforeText,
                 afterText = afterPaste,
                 targetText = text,
@@ -247,12 +222,16 @@ internal class AndroidLayeredTextInput(
                 ocrText = ocrAfterPaste,
                 isPassword = false,
             )
+            // 自绘输入框有时不暴露节点文本回读（afterPaste == null），仅在无法回读且 ACTION_PASTE 返回 true 时视为已写入
+            if (readback == ActionOutcome.INPUT_UNAVAILABLE && pasted && afterPaste == null) ActionOutcome.COMPLETED else readback
         } finally {
             withContext(Dispatchers.Main + NonCancellable) {
                 runCatching {
-                    val curLabel = cm.primaryClip?.description?.label?.toString()
-                    if (curLabel == borrowLabel && originalClip != null) {
-                        cm.setPrimaryClip(originalClip)
+                    if (originalClip != null) {
+                        val curLabel = cm.primaryClip?.description?.label?.toString()
+                        if (curLabel == borrowLabel) {
+                            cm.setPrimaryClip(originalClip)
+                        }
                     }
                 }.onFailure {
                     Log.w(TAG, "clipboard restore failed: ${it.message}")

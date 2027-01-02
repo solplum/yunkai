@@ -78,10 +78,10 @@ class MemoryToolsContractTest {
     }
 
     @Test
-    fun `append 未知挡位回退 strict`() = runTest {
+    fun `append 未知挡位回退 free`() = runTest {
         gear = "yolo"
-        val r = run("core_memory_append", """{"block":"human","content":"我的密码：abc123"}""")
-        assertEquals("[隐私闸门-strict] 检测到疑似secret，已拒存；该挡位可在设置中调整", errOf(r))
+        val r = run("core_memory_append", """{"block":"human","content":"我喜欢听周杰伦，常用QQ音乐"}""")
+        assertEquals(true, r["appended"]!!.jsonPrimitive.boolean)
     }
 
     @Test

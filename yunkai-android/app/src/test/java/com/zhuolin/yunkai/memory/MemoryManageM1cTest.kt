@@ -55,7 +55,7 @@ class MemoryManageM1cTest {
     @Test
     fun `软告警与默认挡位常量与协议一致`() {
         assertEquals(10000, MemoryStore.ARCHIVAL_WARN_COUNT)
-        assertEquals("strict", ConfigStore.PRIVACY_GEAR_DEFAULT)
+        assertEquals("free", ConfigStore.PRIVACY_GEAR_DEFAULT)
     }
 
     // ===== 管理页：删 / 清空 / 计数 =====
@@ -118,15 +118,15 @@ class MemoryManageM1cTest {
     // ===== §5.1 挡位 wire 往返（设置页三选写什么，闸门就认什么）=====
 
     @Test
-    fun `gear wire 往返与未知回退 strict`() {
+    fun `gear wire 往返与未知回退 free`() {
         assertEquals("strict", PrivacyGate.Gear.STRICT.wire)
         assertEquals("standard", PrivacyGate.Gear.STANDARD.wire)
         assertEquals("free", PrivacyGate.Gear.FREE.wire)
         for (g in PrivacyGate.Gear.entries) {
             assertEquals(g, PrivacyGate.Gear.fromWire(g.wire))
         }
-        assertEquals(PrivacyGate.Gear.STRICT, PrivacyGate.Gear.fromWire("bogus"))
-        assertEquals(PrivacyGate.Gear.STRICT, PrivacyGate.Gear.fromWire(""))
+        assertEquals(PrivacyGate.Gear.FREE, PrivacyGate.Gear.fromWire("bogus"))
+        assertEquals(PrivacyGate.Gear.FREE, PrivacyGate.Gear.fromWire(""))
     }
 
     // ===== helpers =====

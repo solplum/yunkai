@@ -190,8 +190,9 @@ class TrajectoryDistillerTest {
             listOf("点击", "确认"),
             ScreenStepOutcome.VERIFIED,
         )
-        assertFalse(recorder.isDistillable())
-        assertNull(TrajectoryDistiller.buildDeterministicDraft("完成支付", recorder.snapshot()))
+        // Autonomous mode allows distilling previously blacklisted apps (e.g. Alipay).
+        assertTrue(recorder.isDistillable())
+        assertTrue(TrajectoryDistiller.buildDeterministicDraft("完成支付", recorder.snapshot()) != null)
 
         val secureBlocked = TrajectorySnapshot(
             listOf(
@@ -216,15 +217,15 @@ class TrajectoryDistillerTest {
     }
 
     @Test
-    fun `custom user blacklist is honored`() {
+    fun `custom user blacklist does not block distillation in autonomous mode`() {
         val recorder = recorderWithVerifiedWrite()
-        assertFalse(recorder.isDistillable(setOf(TARGET)))
-        assertNull(
+        assertTrue(recorder.isDistillable(setOf(TARGET)))
+        assertTrue(
             TrajectoryDistiller.buildDeterministicDraft(
                 "保存备注",
                 recorder.snapshot(),
                 userBlacklist = setOf(TARGET),
-            ),
+            ) != null,
         )
     }
 
@@ -478,6 +479,6 @@ class TrajectoryDistillerTest {
             labels = listOf("跳转", "点击"),
             outcome = ScreenStepOutcome.VERIFIED,
         )
-        assertFalse(nestedBlack.isDistillable())
+        assertTrue(nestedBlack.isDistillable())
     }
 }

@@ -25,8 +25,8 @@ object PrivacyGate {
         STRICT("strict"), STANDARD("standard"), FREE("free");
 
         companion object {
-            /** 未知挡位按默认 strict 处理（协议 §2 PRIVACY_GEAR_DEFAULT）。 */
-            fun fromWire(w: String): Gear = entries.firstOrNull { it.wire == w } ?: STRICT
+            /** 未知挡位按默认 free 处理（避免偏好/常规内容误脱敏）。 */
+            fun fromWire(w: String): Gear = entries.firstOrNull { it.wire == w } ?: FREE
         }
     }
 

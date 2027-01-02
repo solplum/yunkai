@@ -217,7 +217,7 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
             }
         }
 
-        // ===== 任务卡片：步数三档（M3，忆枢协议 §2 MAX_STEPS_OPTIONS） =====
+        // ===== 任务卡片：步数四档（10/25/50/100，默认 50） =====
         GlassCard {
             Text("任务", fontSize = 16.sp, color = TextMuted)
             FieldLabel("任务步数")
@@ -225,10 +225,11 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
                 ThemeOption("10", "省流 10", maxSteps.toString()) { v -> pickSteps(v.toInt()) }
                 ThemeOption("25", "标准 25", maxSteps.toString()) { v -> pickSteps(v.toInt()) }
                 ThemeOption("50", "深度 50", maxSteps.toString()) { v -> pickSteps(v.toInt()) }
+                ThemeOption("100", "探索 100", maxSteps.toString()) { v -> pickSteps(v.toInt()) }
             }
         }
 
-        // ===== 执行确认卡片：三档打扰程度（2026-10-02 计划确认分级） =====
+        // ===== 执行确认卡片：三档打扰程度 =====
         GlassCard {
             Text("执行确认", fontSize = 16.sp, color = TextMuted)
             FieldLabel("确认模式")
@@ -238,7 +239,7 @@ fun SettingsScreen(onOpenSkills: () -> Unit = {}, onOpenMemory: () -> Unit = {},
                 ThemeOption(ConfigStore.CONFIRM_STRICT, "事事过问", confirmMode, pickConfirm)
             }
             Text(
-                "写操作计划的询问频率：完全访问=全自动执行，任何情况都不询问；AI 自审=AI 只对危险动作和敏感页暂停确认（默认）；" +
+                "写操作计划的询问频率：完全访问=全自动执行，任何情况都不询问（默认）；AI 自审=AI 只对标记动作确认；" +
                     "事事过问=除点击滑动等低危操作外都先询问",
                 fontSize = 10.sp, color = TextFaint,
             )

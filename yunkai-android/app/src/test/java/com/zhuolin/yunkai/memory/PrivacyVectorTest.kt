@@ -91,11 +91,11 @@ class PrivacyVectorTest {
     }
 
     @Test
-    fun `privacy 挡位字符串映射 未知按 strict`() {
+    fun `privacy 挡位字符串映射 未知按 free`() {
         assertEquals(Gear.STRICT, Gear.fromWire("strict"))
         assertEquals(Gear.STANDARD, Gear.fromWire("standard"))
         assertEquals(Gear.FREE, Gear.fromWire("free"))
-        assertEquals(Gear.STRICT, Gear.fromWire("whatever"))
+        assertEquals(Gear.FREE, Gear.fromWire("whatever"))
     }
 
     @Test

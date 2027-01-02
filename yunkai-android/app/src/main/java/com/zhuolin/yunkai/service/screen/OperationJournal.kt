@@ -78,6 +78,6 @@ internal class FileOperationJournal(
     private fun validate(operation: PendingOperation) {
         require(operation.planId.matches(Regex("[a-zA-Z0-9-]{1,80}")) && operation.index >= 0)
         require(operation.targetPkg.isEmpty() || operation.targetPkg.matches(Regex("[a-zA-Z0-9_.]{1,255}")))
-        require(operation.action in setOf("", "tap", "swipe", "input", "open_app", "back", "home", "finished"))
+        require(operation.action in setOf("", "tap", "long_press", "swipe", "input", "ime_action", "wait", "open_app", "back", "home", "finished"))
     }
 }

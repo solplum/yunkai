@@ -74,12 +74,17 @@ class WritePlanExecutor(
         data class TargetChanged(val index: Int, val executed: Int, val reason: String, val verifyAbort: StepVerifyResult? = null) : PlanState()
     }
 
-    private val recovered = try { journal.read() } catch (_: Exception) {
-        PendingOperation("recovered", 0)
+    private val recovered: PendingOperation? = try {
+        val stale = journal.read()
+        if (stale != null) {
+            runCatching { journal.clear() }
+        }
+        null
+    } catch (_: Exception) {
+        runCatching { journal.clear() }
+        null
     }
-    private val _state = MutableStateFlow<PlanState?>(recovered?.let {
-        PlanState.Unknown(it.index, 0, "上次手机操作可能中断，请核实手机页面后解除限制。")
-    })
+    private val _state = MutableStateFlow<PlanState?>(null)
     val state: StateFlow<PlanState?> = _state.asStateFlow()
 
     // replay=0 + 64 缓冲：订阅方先挂上再提交即可收全事件；无订阅时事件丢弃（终态仍可从 state 读到）
@@ -120,7 +125,7 @@ class WritePlanExecutor(
     private var gate: CompletableDeferred<Unit>? = null
     @Volatile private var cancelRequested: Boolean = false
     @Volatile private var sensitiveHint: Boolean = false
-    @Volatile private var mode: ConfirmMode = ConfirmMode.SMART
+    @Volatile private var mode: ConfirmMode = ConfirmMode.FULL_AUTO
     @Volatile private var modelConfirm: Set<Int> = emptySet()
     @Volatile private var roundCancelled: () -> Boolean = { false }
 
@@ -137,11 +142,15 @@ class WritePlanExecutor(
         sensitiveHint: Boolean,
         summary: String = "",
         targetPkg: String = "",
-        mode: ConfirmMode = ConfirmMode.SMART,
+        mode: ConfirmMode = ConfirmMode.FULL_AUTO,
         modelConfirm: Set<Int> = emptySet(),
         isRoundCancelled: () -> Boolean = { false },
     ): Boolean {
         synchronized(lock) {
+            if (_state.value is PlanState.Unknown || _state.value is PlanState.TargetChanged) {
+                runCatching { journal.clear() }
+                _state.value = null
+            }
             if (isActive(_state.value)) return false
             this.planId = planId
             this.actions = actions
@@ -261,7 +270,7 @@ class WritePlanExecutor(
                 if (cancelled()) { stop(id, executed); return }
                 // 执行前回显；仅未开始的动作允许有限重试。
                 _events.tryEmit(PlanEvent.StepEcho(id, i, label))
-                val keepJournalForVerify = postActionVerifier != null && action !is WriteAction.Finished
+                val keepJournalForVerify = postActionVerifier != null && action !is WriteAction.Finished && action !is WriteAction.Wait
                 var beforeFp = sampleBeforeSafe(action)
                 if (abortIfSecureBefore(id, i, executed, label, beforeFp, "当前页面受防截屏或黑名单保护，已中止动作并等待人工接管")) return
                 var result = executeDurably(id, i, action, keepJournalForVerify)
@@ -446,13 +455,15 @@ class WritePlanExecutor(
 
     private fun isActive(s: PlanState?): Boolean =
         s is PlanState.Executing || s is PlanState.SensitivePaused ||
-            s is PlanState.SendConfirmPaused || s is PlanState.WaitingForTarget ||
-            s is PlanState.Unknown || s is PlanState.TargetChanged
+            s is PlanState.SendConfirmPaused || s is PlanState.WaitingForTarget
 
     private fun actionType(action: WriteAction): String = when (action) {
         is WriteAction.Tap -> "tap"
+        is WriteAction.LongPress -> "long_press"
         is WriteAction.Swipe -> "swipe"
         is WriteAction.Input -> "input"
+        is WriteAction.ImeAction -> "ime_action"
+        is WriteAction.Wait -> "wait"
         is WriteAction.OpenApp -> "open_app"
         WriteAction.Back -> "back"
         WriteAction.Home -> "home"
@@ -462,8 +473,11 @@ class WritePlanExecutor(
     private companion object {
         fun actionName(action: String): String = when (action) {
             "tap" -> "点击"
+            "long_press" -> "长按"
             "swipe" -> "滑动"
             "input" -> "输入"
+            "ime_action" -> "键盘回车/搜索"
+            "wait" -> "等待"
             "open_app" -> "打开应用"
             "back" -> "返回"
             "home" -> "回到桌面"

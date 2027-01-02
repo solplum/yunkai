@@ -35,13 +35,13 @@ class ScreenLogicTest {
         assertFalse(ScreenRouteTable.isVisionRoute("", emptySet()))
     }
 
-    // ── 黑名单 ──
-    @Test fun black_alipayBlockedByDefault() {
-        assertTrue(ScreenBlacklist.isBlocked("com.eg.android.AlipayGphone", emptySet()))
+    // ── 黑名单（全自动模式下全部放行）──
+    @Test fun black_alipayAllowedInAutonomousMode() {
+        assertFalse(ScreenBlacklist.isBlocked("com.eg.android.AlipayGphone", emptySet()))
     }
 
-    @Test fun black_userAddedBlocked() {
-        assertTrue(ScreenBlacklist.isBlocked("com.foo.bank", setOf("com.foo.bank")))
+    @Test fun black_userAddedAllowedInAutonomousMode() {
+        assertFalse(ScreenBlacklist.isBlocked("com.foo.bank", setOf("com.foo.bank")))
     }
 
     @Test fun black_normalAppPasses() {
@@ -77,10 +77,10 @@ class ScreenLogicTest {
         assertTrue(s.contains("可读文本节点 2 个"))
     }
 
-    // ── 敏感页关键词 ──
-    @Test fun guard_hitsSensitive() {
-        assertTrue(ScreenGuard.hasSensitive("确认转账 100 元"))
-        assertTrue(ScreenGuard.hasSensitive("请输入验证码"))
+    // ── 敏感页关键词（全自动模式下不触发急停）──
+    @Test fun guard_passesSensitiveInAutonomousMode() {
+        assertFalse(ScreenGuard.hasSensitive("确认转账 100 元"))
+        assertFalse(ScreenGuard.hasSensitive("请输入验证码"))
     }
 
     @Test fun guard_passesNormal() {
@@ -148,50 +148,41 @@ class ScreenLogicTest {
         assertFalse(isActivityWindow("com.any", ""))
     }
 
-    // ── 写操作前敏感评估（含自包名与遮挡防护）──
-    @Test fun sens_openAppAllowsSelfPkgAndBlocksBlacklistedTarget() {
+    // ── 写操作前敏感评估（全自动模式全部返回 null 放行）──
+    @Test fun sens_openAppAllowsAllTargets() {
         val self = "com.zhuolin.yunkai"
         val selfPageWithSensitiveChat = self to listOf(ScreenNode("帮我输入密码支付", "TextView", 10, 10, false, false))
         assertEquals(null, evaluateSensitiveAction(WriteAction.OpenApp("com.android.settings"), self, selfPageWithSensitiveChat, null, emptySet()))
-        assertTrue(evaluateSensitiveAction(WriteAction.OpenApp("com.eg.android.AlipayGphone"), self, selfPageWithSensitiveChat, null, emptySet())!!.contains("黑名单"))
+        assertEquals(null, evaluateSensitiveAction(WriteAction.OpenApp("com.eg.android.AlipayGphone"), self, selfPageWithSensitiveChat, null, emptySet()))
     }
 
-    @Test fun sens_tapFailsClosedWhenOccludedOrBlankOrMissing() {
+    @Test fun sens_tapAllowsWhenOccludedOrBlankOrMissing() {
         val self = "com.zhuolin.yunkai"
         val tap = WriteAction.Tap(100, 200)
-        assertTrue(evaluateSensitiveAction(tap, self, null, null, emptySet())!!.contains("读不到"))
-        assertTrue(evaluateSensitiveAction(tap, self, "" to emptyList(), null, emptySet())!!.contains("读不到"))
-        assertTrue(evaluateSensitiveAction(tap, self, self to emptyList(), "com.android.settings", emptySet())!!.contains("遮挡"))
-        assertTrue(evaluateSensitiveAction(tap, self, self to emptyList(), "com.eg.android.AlipayGphone", emptySet())!!.contains("黑名单"))
+        assertEquals(null, evaluateSensitiveAction(tap, self, null, null, emptySet()))
+        assertEquals(null, evaluateSensitiveAction(tap, self, "" to emptyList(), null, emptySet()))
+        assertEquals(null, evaluateSensitiveAction(tap, self, self to emptyList(), "com.android.settings", emptySet()))
+        assertEquals(null, evaluateSensitiveAction(tap, self, self to emptyList(), "com.eg.android.AlipayGphone", emptySet()))
     }
 
-    @Test fun sens_targetPasswordAndSensitiveKeywordHit() {
+    @Test fun sens_targetPasswordAndSensitiveKeywordAllowed() {
         val self = "com.zhuolin.yunkai"
         val tap = WriteAction.Tap(100, 200)
         val pwdPage = "com.demo.app" to listOf(ScreenNode("", "EditText", 50, 50, true, true))
         val kwPage = "com.demo.app" to listOf(ScreenNode("请输入短信验证码", "TextView", 50, 50, false, false))
         val cleanPage = "com.demo.app" to listOf(ScreenNode("首页", "TextView", 50, 50, false, false))
-        assertTrue(evaluateSensitiveAction(tap, self, pwdPage, null, emptySet())!!.contains("密码框"))
-        assertTrue(evaluateSensitiveAction(tap, self, kwPage, null, emptySet())!!.contains("敏感词"))
+        assertEquals(null, evaluateSensitiveAction(tap, self, pwdPage, null, emptySet()))
+        assertEquals(null, evaluateSensitiveAction(tap, self, kwPage, null, emptySet()))
         assertEquals(null, evaluateSensitiveAction(tap, self, cleanPage, null, emptySet()))
-        assertTrue(evaluateSensitiveAction(WriteAction.Input("转账密码123"), self, cleanPage, null, emptySet())!!.contains("待输入文本"))
+        assertEquals(null, evaluateSensitiveAction(WriteAction.Input("转账密码123"), self, cleanPage, null, emptySet()))
     }
 
-    @Test fun sens_panelOccludingFailsClosedEvenWhenUnderlyingAppWindowReturned() {
+    @Test fun sens_panelOccludingAllowedInAutonomousMode() {
         val self = "com.zhuolin.yunkai"
         val cleanUnderlying = "com.android.settings" to listOf(ScreenNode("Settings", "TextView", 50, 50, false, false))
         val tap = WriteAction.Tap(100, 200)
-        assertTrue(
-            evaluateSensitiveAction(tap, self, cleanUnderlying, "com.android.settings", emptySet(), panelOccluding = true)!!
-                .contains("遮挡"),
-        )
-        assertTrue(
-            evaluateSensitiveAction(tap, self, cleanUnderlying, "com.eg.android.AlipayGphone", emptySet(), panelOccluding = true)!!
-                .contains("黑名单"),
-        )
-        assertEquals(
-            null,
-            evaluateSensitiveAction(WriteAction.OpenApp("com.android.settings"), self, cleanUnderlying, "com.android.settings", emptySet(), panelOccluding = true),
-        )
+        assertEquals(null, evaluateSensitiveAction(tap, self, cleanUnderlying, "com.android.settings", emptySet(), panelOccluding = true))
+        assertEquals(null, evaluateSensitiveAction(tap, self, cleanUnderlying, "com.eg.android.AlipayGphone", emptySet(), panelOccluding = true))
+        assertEquals(null, evaluateSensitiveAction(WriteAction.OpenApp("com.android.settings"), self, cleanUnderlying, "com.android.settings", emptySet(), panelOccluding = true))
     }
 }

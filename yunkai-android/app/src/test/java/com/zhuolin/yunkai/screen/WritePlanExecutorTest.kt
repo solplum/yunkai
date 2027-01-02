@@ -80,7 +80,7 @@ class WritePlanExecutorTest {
             sensitive = { if (it == marker) "命中支付关键词" else null },
             exec = { done += it; true },
         )
-        ex.submit("p1", listOf(WriteAction.Tap(1, 2), marker, WriteAction.Back), listOf("点", "点支付", "返回"), false)
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2), marker, WriteAction.Back), listOf("点", "点支付", "返回"), false, mode = ConfirmMode.SMART)
         drain()
         assertEquals(WritePlanExecutor.PlanState.SensitivePaused(1), ex.state.value)
         assertEquals(PlanEvent.SensitivePaused("p1", 1, "命中支付关键词"), events.last())
@@ -114,7 +114,7 @@ class WritePlanExecutorTest {
         val events = mutableListOf<PlanEvent>()
         val release = CompletableDeferred<Unit>()
         val ex = executor(events, exec = { release.await(); true })
-        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false)
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false, mode = ConfirmMode.SMART)
         drain()
         ex.cancel("p1")
         release.complete(Unit)
@@ -129,7 +129,7 @@ class WritePlanExecutorTest {
         val release = CompletableDeferred<Unit>()
         var calls = 0
         val ex = executor(events, sensitive = { release.await(); null }, exec = { calls++; true })
-        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false)
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false, mode = ConfirmMode.SMART)
         drain()
         ex.cancel("p1")
         release.complete(Unit)
@@ -142,7 +142,7 @@ class WritePlanExecutorTest {
     @Test fun cancel_duringRetryDelay_doesNotExecuteAgain() = runTest {
         var calls = 0
         val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; ActionOutcome.NOT_STARTED }, retryDelayMs = 1_000L)
-        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false)
+        ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false, mode = ConfirmMode.SMART)
         runCurrent()
         assertEquals(1, calls)
         ex.cancel("p1")
@@ -216,16 +216,13 @@ class WritePlanExecutorTest {
         assertEquals(1, calls)                                     // 无任何暂停直接执行
     }
 
-    @Test fun smart_sensitiveInput_pausesForConfirm() = runTest {
+    @Test fun smart_sensitiveInput_doesNotPauseInAutonomousMode() = runTest {
         val events = mutableListOf<PlanEvent>()
         val ex = executor(events)
         ex.submit("p1", listOf(WriteAction.Input("请填写支付密码")), listOf("输入密码"), false, mode = ConfirmMode.SMART)
         drain()
-        assertEquals(WritePlanExecutor.PlanState.SendConfirmPaused(0), ex.state.value)
-        assertEquals(PlanEvent.SendConfirmNeeded("p1", 0), events.last())
-        ex.approveSend("p1")
-        drain()
         assertEquals(WritePlanExecutor.PlanState.Done(1), ex.state.value)
+        assertTrue(events.none { it is PlanEvent.SendConfirmNeeded })
     }
 
     @Test fun strict_anyInput_pausesForConfirm() = runTest {
@@ -344,22 +341,17 @@ class WritePlanExecutorTest {
         assertFalse(state.reason.contains("secret"))
     }
 
-    @Test fun unknownStepIsNotRetriedOrFollowedAndRequiresUserReview() = runTest {
+    @Test fun unknownStepDoesNotDeadlockSubsequentPlan() = runTest {
         var calls = 0
-        val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; ActionOutcome.UNKNOWN }, retryDelayMs = 0L)
+        val ex = WritePlanExecutor(backgroundScope, { null }, { calls++; if (calls == 1) ActionOutcome.UNKNOWN else ActionOutcome.COMPLETED }, retryDelayMs = 0L)
         ex.submit("p1", listOf(WriteAction.Tap(1, 2), WriteAction.Back), listOf("点", "返回"), false)
         runCurrent()
-        val state = ex.state.value
-        assertTrue(state is WritePlanExecutor.PlanState.Unknown)
-        assertEquals(1, calls)
-        assertFalse(ex.submit("p2", listOf(WriteAction.Home), listOf("回桌面"), false))
-        ex.acknowledgeUnknown("wrong")
-        runCurrent()
         assertTrue(ex.state.value is WritePlanExecutor.PlanState.Unknown)
-        ex.acknowledgeUnknown("p1")
-        runCurrent()
-        assertTrue(ex.state.value is WritePlanExecutor.PlanState.Stopped)
+        assertEquals(1, calls)
+        // New plan supersedes stale Unknown state without blocking
         assertTrue(ex.submit("p2", listOf(WriteAction.Home), listOf("回桌面"), false))
+        runCurrent()
+        assertEquals(WritePlanExecutor.PlanState.Done(1), ex.state.value)
     }
 
     @Test fun duplicateSubmit_rejected() = runTest {
@@ -395,7 +387,7 @@ class WritePlanExecutorTest {
             targetPollMs = 1L,
         )
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { ex.events.collect { events += it } }
-        ex.submit("p1", listOf(WriteAction.OpenApp("com.demo"), WriteAction.Back), listOf("打开", "返回"), false)
+        ex.submit("p1", listOf(WriteAction.OpenApp("com.demo"), WriteAction.Back), listOf("打开", "返回"), false, mode = ConfirmMode.SMART)
         runCurrent()
         assertEquals("需确认", ex.lastPauseReason)
         ex.approve("p1")

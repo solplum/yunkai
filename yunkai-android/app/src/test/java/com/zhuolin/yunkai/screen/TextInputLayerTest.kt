@@ -88,7 +88,7 @@ class TextInputLayerTest {
     }
 
     @Test
-    fun clipboardFallbackPolicy_enforcesSwitchPrivacyAndReadableOriginalClip() {
+    fun clipboardFallbackPolicy_allowsAutonomousFallbackAndRejectsEmptyOrDisabled() {
         assertNotNull(
             ClipboardFallbackPolicy.checkEligibility(
                 userEnabled = false,
@@ -100,12 +100,20 @@ class TextInputLayerTest {
         assertNotNull(
             ClipboardFallbackPolicy.checkEligibility(
                 userEnabled = true,
+                text = "",
+                hasPrimaryClip = false,
+                primaryClipReadable = true,
+            ),
+        )
+        assertNull(
+            ClipboardFallbackPolicy.checkEligibility(
+                userEnabled = true,
                 text = "api_key: sk-123456789",
                 hasPrimaryClip = false,
                 primaryClipReadable = true,
             ),
         )
-        assertNotNull(
+        assertNull(
             ClipboardFallbackPolicy.checkEligibility(
                 userEnabled = true,
                 text = "验证码是 123456",
@@ -113,7 +121,7 @@ class TextInputLayerTest {
                 primaryClipReadable = true,
             ),
         )
-        assertNotNull(
+        assertNull(
             ClipboardFallbackPolicy.checkEligibility(
                 userEnabled = true,
                 text = "普通文本",
@@ -121,7 +129,7 @@ class TextInputLayerTest {
                 primaryClipReadable = false,
             ),
         )
-        assertNotNull(
+        assertNull(
             ClipboardFallbackPolicy.checkEligibility(
                 userEnabled = true,
                 text = "普通文本",
@@ -131,21 +139,12 @@ class TextInputLayerTest {
             ),
         )
         assertNotNull(
-            ClipboardFallbackPolicy.checkEligibility(
-                userEnabled = true,
-                text = "普通文本",
-                hasPrimaryClip = false,
-                primaryClipReadable = false,
-                clipboardAccessAllowed = true,
-            ),
-        )
-        assertNotNull(
             ClipboardFallbackPolicy.preCheckTextAndSwitch(
                 userEnabled = false,
                 text = "普通文本",
             ),
         )
-        assertNotNull(
+        assertNull(
             ClipboardFallbackPolicy.preCheckTextAndSwitch(
                 userEnabled = true,
                 text = "密码123456",

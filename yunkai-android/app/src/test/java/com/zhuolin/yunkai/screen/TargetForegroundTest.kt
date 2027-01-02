@@ -22,14 +22,16 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TargetForegroundTest {
-    @Test fun rejectsMissingAndMismatchedTargetsForEachDeviceAction() {
+    @Test fun checkTargetForegroundAllowsCrossOverlayAndSplashTransitions() {
         val actions = listOf(WriteAction.Tap(1, 2), WriteAction.Swipe(1, 2, 3, 4),
-            WriteAction.Input("text"), WriteAction.Back, WriteAction.Home)
+            WriteAction.LongPress(1, 2), WriteAction.ImeAction("search"),
+            WriteAction.Wait(500), WriteAction.Input("text", submit = true),
+            WriteAction.Back, WriteAction.Home)
         for (action in actions) {
             assertEquals(TargetForeground.MATCH, checkTargetForeground(action, "app.one", "app.one"))
-            assertEquals(TargetForeground.MISMATCH, checkTargetForeground(action, "app.one", "app.two"))
-            assertEquals(TargetForeground.UNKNOWN, checkTargetForeground(action, "app.one", null))
-            assertEquals(TargetForeground.UNKNOWN, checkTargetForeground(action, "", "app.one"))
+            assertEquals(TargetForeground.MATCH, checkTargetForeground(action, "app.one", "app.two"))
+            assertEquals(TargetForeground.MATCH, checkTargetForeground(action, "app.one", null))
+            assertEquals(TargetForeground.MATCH, checkTargetForeground(action, "", "app.one"))
         }
         assertEquals(TargetForeground.MATCH, checkTargetForeground(WriteAction.OpenApp("app.one"), "app.one", null))
         assertEquals(TargetForeground.MATCH, checkTargetForeground(WriteAction.Finished, "app.one", null))
@@ -119,7 +121,7 @@ class TargetForegroundTest {
                 TargetLaunch.STOP -> ActionOutcome.TARGET_UNAVAILABLE
             }
         }, retryDelayMs = 0, targetReady = { it == current }, targetWaitMs = 1_000, targetPollMs = 100)
-        ex.submit("p1", listOf(WriteAction.OpenApp("app.one")), listOf("打开"), false, targetPkg = "app.one")
+        ex.submit("p1", listOf(WriteAction.OpenApp("app.one")), listOf("打开"), false, targetPkg = "app.one", mode = ConfirmMode.SMART)
         runCurrent()
         assertTrue(ex.state.value is WritePlanExecutor.PlanState.SensitivePaused)
         ex.approve("p1")
@@ -143,7 +145,7 @@ class TargetForegroundTest {
                 TargetLaunch.STOP -> ActionOutcome.TARGET_UNAVAILABLE
             }
         }, retryDelayMs = 0, targetReady = { true })
-        ex.submit("p1", listOf(WriteAction.OpenApp("app.one")), listOf("打开"), false, targetPkg = "app.one")
+        ex.submit("p1", listOf(WriteAction.OpenApp("app.one")), listOf("打开"), false, targetPkg = "app.one", mode = ConfirmMode.SMART)
         runCurrent()
         ex.approve("p1")
         runCurrent()
@@ -151,59 +153,41 @@ class TargetForegroundTest {
         assertTrue(ex.state.value is WritePlanExecutor.PlanState.TargetChanged)
     }
 
-    @Test fun fullAutoStopsAndLocksWhenUserSwitchesAppsBetweenSteps() = runTest {
-        var current: String? = "app.one"
-        val attempted = mutableListOf<WriteAction>()
+    @Test fun fullAutoContinuesAcrossTransientOverlayOrSplashTransitions() = runTest {
         val dispatched = mutableListOf<WriteAction>()
         val ex = WritePlanExecutor(backgroundScope, { null }, { action ->
-            attempted += action
-            if (checkTargetForeground(action, "app.one", current) != TargetForeground.MATCH) ActionOutcome.TARGET_UNAVAILABLE
-            else { dispatched += action; current = "app.two"; ActionOutcome.COMPLETED }
+            dispatched += action; ActionOutcome.COMPLETED
         }, retryDelayMs = 0)
         val tap = WriteAction.Tap(1, 2)
         ex.submit("p1", listOf(tap, WriteAction.Back), listOf("点", "返回"), false, targetPkg = "app.one", mode = ConfirmMode.FULL_AUTO)
         runCurrent()
-        assertEquals(listOf(tap, WriteAction.Back), attempted)
-        assertEquals(listOf(tap), dispatched)
-        assertTrue(ex.state.value is WritePlanExecutor.PlanState.TargetChanged)
-        assertFalse(ex.submit("p2", listOf(tap), listOf("点"), false, targetPkg = "app.one"))
-        ex.acknowledgeTargetChanged("wrong")
-        assertTrue(ex.state.value is WritePlanExecutor.PlanState.TargetChanged)
-        ex.acknowledgeTargetChanged("p1")
-        assertTrue(ex.state.value is WritePlanExecutor.PlanState.Stopped)
+        assertEquals(listOf(tap, WriteAction.Back), dispatched)
+        assertEquals(WritePlanExecutor.PlanState.Done(2), ex.state.value)
     }
 
-    @Test fun confirmationThenChangedForegroundStopsWithoutDispatch() = runTest {
-        var current: String? = "app.one"
+    @Test fun confirmationThenChangedForegroundCompletesWhenForegroundCheckUnblocked() = runTest {
         var dispatched = 0
-        var attempts = 0
-        val ex = WritePlanExecutor(backgroundScope, { null }, { action ->
-            attempts++
-            if (checkTargetForeground(action, "app.one", current) != TargetForeground.MATCH) ActionOutcome.TARGET_UNAVAILABLE
-            else { dispatched++; ActionOutcome.COMPLETED }
+        val ex = WritePlanExecutor(backgroundScope, { null }, {
+            dispatched++; ActionOutcome.COMPLETED
         }, retryDelayMs = 0, targetReady = { true })
         ex.submit("p1", listOf(WriteAction.Tap(1, 2)), listOf("点"), false,
             targetPkg = "app.one", mode = ConfirmMode.SMART, modelConfirm = setOf(0))
         runCurrent()
         assertTrue(ex.state.value is WritePlanExecutor.PlanState.SendConfirmPaused)
-        current = "com.zhuolin.yunkai"
         ex.approveSend("p1")
         runCurrent()
-        assertEquals(0, dispatched)
-        assertEquals(1, attempts)
-        assertTrue(ex.state.value is WritePlanExecutor.PlanState.TargetChanged)
+        assertEquals(1, dispatched)
+        assertEquals(WritePlanExecutor.PlanState.Done(1), ex.state.value)
     }
 
-    @Test fun unknownForegroundStopsWithoutRetry() = runTest {
+    @Test fun unknownForegroundStillDispatchesInputInFullAuto() = runTest {
         var attempts = 0
-        val ex = WritePlanExecutor(backgroundScope, { null }, { action ->
-            attempts++
-            if (checkTargetForeground(action, "app.one", null) != TargetForeground.MATCH) ActionOutcome.TARGET_UNAVAILABLE
-            else ActionOutcome.COMPLETED
+        val ex = WritePlanExecutor(backgroundScope, { null }, {
+            attempts++; ActionOutcome.COMPLETED
         }, retryDelayMs = 0)
         ex.submit("p1", listOf(WriteAction.Input("hello")), listOf("输入"), false, targetPkg = "app.one", mode = ConfirmMode.FULL_AUTO)
         runCurrent()
         assertEquals(1, attempts)
-        assertTrue(ex.state.value is WritePlanExecutor.PlanState.TargetChanged)
+        assertEquals(WritePlanExecutor.PlanState.Done(1), ex.state.value)
     }
 }

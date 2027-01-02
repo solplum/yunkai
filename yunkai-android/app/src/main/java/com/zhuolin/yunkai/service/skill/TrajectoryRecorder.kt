@@ -49,7 +49,10 @@ class TrajectoryRecorder {
                 is WriteAction.OpenApp -> return@mapIndexedNotNull OPEN_APP_LABEL
                 WriteAction.Finished -> return@mapIndexedNotNull null
                 is WriteAction.Tap -> "点击"
+                is WriteAction.LongPress -> "长按"
                 is WriteAction.Swipe -> "滑动"
+                is WriteAction.ImeAction -> "键盘提交"
+                is WriteAction.Wait -> "等待"
                 WriteAction.Back -> "返回"
                 WriteAction.Home -> "回到桌面"
             }
@@ -167,12 +170,7 @@ internal fun RecordedScreenStep.hasVerifiedWrite(): Boolean =
         actionLabels.any { it.isNotBlank() && it != OPEN_APP_LABEL }
 
 internal fun TrajectorySnapshot.canDistill(userBlacklist: Set<String>): Boolean {
-    if (steps.any {
-            it.outcome == ScreenStepOutcome.SECURE_BLOCKED ||
-                ScreenBlacklist.isBlocked(it.targetPkg, userBlacklist) ||
-                it.extraPkgs.any { nested -> ScreenBlacklist.isBlocked(nested, userBlacklist) }
-        }
-    ) return false
+    if (steps.any { it.outcome == ScreenStepOutcome.SECURE_BLOCKED }) return false
 
     val effectiveActionCount = steps.filter { it.outcome == ScreenStepOutcome.VERIFIED }.sumOf {
         if (it.toolName == OPEN_APP) {

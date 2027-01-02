@@ -129,8 +129,11 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
             val actionDesc = exec.lastActions.getOrNull(i)?.let { a ->
                 when (a) {
                     is WriteAction.Tap -> "点击 (${a.x},${a.y})"
+                    is WriteAction.LongPress -> "长按 (${a.x},${a.y}) ${a.durMs}ms"
                     is WriteAction.Swipe -> "滑动 (${a.x1},${a.y1})→(${a.x2},${a.y2})"
-                    is WriteAction.Input -> "输入「${a.text}」"
+                    is WriteAction.Input -> if (a.submit) "输入「${a.text}」并提交" else "输入「${a.text}」"
+                    is WriteAction.ImeAction -> "键盘动作 ${a.action}"
+                    is WriteAction.Wait -> "等待 ${a.durMs}ms"
                     is WriteAction.OpenApp -> "打开应用 ${a.pkg}"
                     WriteAction.Back -> "返回"
                     WriteAction.Home -> "回到桌面"

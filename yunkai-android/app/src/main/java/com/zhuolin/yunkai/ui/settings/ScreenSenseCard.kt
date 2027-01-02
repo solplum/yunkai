@@ -125,7 +125,7 @@ internal fun ScreenSenseCard() {
                     },
                 )
             }
-            var clipboardFallback by remember { mutableStateOf(false) }
+            var clipboardFallback by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) { clipboardFallback = app.configStore.getClipboardInputFallback() }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -141,7 +141,7 @@ internal fun ScreenSenseCard() {
                 )
             }
             Text(
-                "默认关闭；开启后仅在常规输入失败、原剪贴板可读且内容非敏感时暂借粘贴并还原",
+                "默认开启；常规输入失败时自动暂借剪贴板粘贴中文并尝试还原原内容",
                 fontSize = 12.sp,
                 color = TextFaint,
             )

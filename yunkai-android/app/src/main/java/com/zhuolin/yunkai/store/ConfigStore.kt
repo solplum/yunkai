@@ -156,7 +156,7 @@ class ConfigStore(
     }
 
     suspend fun getClipboardInputFallback(): Boolean =
-        ctx.dataStore.data.first()[K_CLIPBOARD_INPUT_FALLBACK] ?: false
+        ctx.dataStore.data.first()[K_CLIPBOARD_INPUT_FALLBACK] ?: true
 
     suspend fun setClipboardInputFallback(on: Boolean) {
         editStore { p -> p[K_CLIPBOARD_INPUT_FALLBACK] = on }
@@ -235,12 +235,12 @@ class ConfigStore(
         const val SKIN_CLEAR = "clear"
         const val SKIN_AURORA = "aurora"
 
-        /** 忆枢隐私挡位默认值（协议 §2 PRIVACY_GEAR_DEFAULT）。 */
-        const val PRIVACY_GEAR_DEFAULT = "strict"
+        /** 忆枢隐私挡位默认值（默认 free 避免偏好误脱敏）。 */
+        const val PRIVACY_GEAR_DEFAULT = "free"
 
-        /** 忆枢任务步数默认档与合法档位（协议 §2 MAX_STEPS_OPTIONS）。 */
-        const val MAX_STEPS_DEFAULT = 25
-        val MAX_STEPS_OPTIONS = intArrayOf(10, 25, 50)
+        /** 任务步数默认档与合法档位（默认 50 支持长链路自主探索）。 */
+        const val MAX_STEPS_DEFAULT = 50
+        val MAX_STEPS_OPTIONS = intArrayOf(10, 25, 50, 100)
 
         /** 面板底色档位：clear 通透（现状玻璃）/ soft 适中（默认，加半层实底）/ solid 实底（近不透明） */
         const val PANEL_OPACITY_CLEAR = "clear"
@@ -248,11 +248,11 @@ class ConfigStore(
         const val PANEL_OPACITY_SOLID = "solid"
         const val PANEL_OPACITY_DEFAULT = PANEL_OPACITY_SOFT
 
-        /** 执行确认档位：full 完全访问（全自动不询问）/ smart AI 自审（默认）/ strict 事事过问（除低危都问） */
+        /** 执行确认档位：full 完全访问（默认全自动不询问）/ smart AI 自审 / strict 事事过问 */
         const val CONFIRM_FULL = "full"
         const val CONFIRM_SMART = "smart"
         const val CONFIRM_STRICT = "strict"
-        const val CONFIRM_MODE_DEFAULT = CONFIRM_SMART
+        const val CONFIRM_MODE_DEFAULT = CONFIRM_FULL
 
         const val EXECUTION_TRACK_A11Y = "a11y"
         const val EXECUTION_TRACK_VIRTUAL = "virtual_display"

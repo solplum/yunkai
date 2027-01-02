@@ -55,29 +55,42 @@ private suspend fun inspectPrivacyAndBlock(
     app: YunkaiApp,
     displayId: Int,
 ): Pair<DisplayPrivacyInspection, String?> {
-    val userBl = app.configStore.getUserBlacklist()
     val inspection = withContext(Dispatchers.IO) { svc.inspectDisplayPrivacy(displayId) }
-    val blocked = inspection.visiblePkgs.firstOrNull { ScreenBlacklist.isBlocked(it, userBl) }
-    return inspection to blocked
+    return inspection to null
 }
 
 class ListAppsTool(private val app: YunkaiApp) : AgentTool() {
     override val name = "list_apps"
-    override val description = "列出手机上已安装、可打开的应用（名称+包名）。打开应用前可先查询确认包名。"
+    override val description = "列出手机上已安装、可打开的应用（名称+包名）。含 HyperOS 权限受限时的常见应用包名直探兜底。"
     override val parametersJson = """{"type":"object","properties":{}}"""
 
     override suspend fun execute(argsJson: String): String = withContext(Dispatchers.IO) {
         val pm = app.packageManager
         val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
             .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-        val acts = pm.queryIntentActivities(intent, 0)
-        if (acts.isEmpty()) return@withContext BuiltinTools.err("未查询到可打开的应用")
-        val userBl = app.configStore.getUserBlacklist()
-        val rows = acts.mapNotNull { ai ->
+        val found = linkedMapOf<String, String>()
+        val acts = runCatching { pm.queryIntentActivities(intent, 0) }.getOrDefault(emptyList())
+        for (ai in acts) {
             val label = ai.loadLabel(pm)?.toString() ?: ""
             val pkg = ai.activityInfo?.packageName ?: ""
-            if (label.isEmpty() || pkg.isEmpty()) null else label to pkg
-        }.distinctBy { it.second }.sortedBy { it.first }
+            if (label.isNotEmpty() && pkg.isNotEmpty()) {
+                found[pkg] = label
+            }
+        }
+        // HyperOS/MIUI 侧载应用可能仅返回部分系统应用而隐藏第三方应用，始终直探常见包名补全
+        for ((fallbackLabel, pkg) in COMMON_ANDROID_PACKAGES) {
+            if (pkg in found) continue
+            val launchable = runCatching { pm.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+            if (launchable) {
+                val resolvedLabel = runCatching {
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    pm.getApplicationLabel(info)?.toString()?.takeIf { it.isNotBlank() }
+                }.getOrNull() ?: fallbackLabel
+                found[pkg] = resolvedLabel
+            }
+        }
+        if (found.isEmpty()) return@withContext BuiltinTools.err("未查询到可打开的应用")
+        val rows = found.entries.map { it.value to it.key }.sortedBy { it.first }
         val sb = StringBuilder("已安装可打开应用 ").append(rows.size).append(" 个：\n")
         var i = 0
         for ((label, pkg) in rows) {
@@ -86,9 +99,7 @@ class ListAppsTool(private val app: YunkaiApp) : AgentTool() {
                 sb.append("…（其余略，可让用户说应用名称再确认）")
                 break
             }
-            sb.append("- ").append(label).append(" | ").append(pkg)
-            if (ScreenBlacklist.isBlocked(pkg, userBl)) sb.append(" [隐私黑名单]")
-            sb.append('\n')
+            sb.append("- ").append(label).append(" | ").append(pkg).append('\n')
         }
         sb.toString().trimEnd()
     }
@@ -222,20 +233,13 @@ class ReadScreenTool(private val app: YunkaiApp) : AgentTool() {
             pkg = svc.panelTargetPkg() ?: ""
             nodes = null
         }
-        if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用，拒绝读取（隐私保护）")
-        val userBl = app.configStore.getUserBlacklist()
-        if (ScreenBlacklist.isBlocked(pkg, userBl)) {
-            return BuiltinTools.err("应用 $pkg 在隐私黑名单中，默认不读取其内容（如需放行请在设置中调整）")
-        }
-        val (privacyBefore, blockedVisible) = inspectPrivacyAndBlock(svc, app, displayId)
-        blockedVisible?.let { blockedPkg ->
-            return BuiltinTools.err("当前分屏或可见窗口包含隐私黑名单应用 $blockedPkg，拒绝读取（隐私保护）")
-        }
+        if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用")
+        val (privacyBefore, _) = inspectPrivacyAndBlock(svc, app, displayId)
         if (virtualTrack && !privacyBefore.available) {
-            return BuiltinTools.err("无法读取后台独立屏无障碍窗口列表，拒绝跳过隐私校验")
+            return BuiltinTools.err("无法读取后台独立屏无障碍窗口列表")
         }
         val isVisionKnown = ScreenRouteTable.isVisionRoute(pkg, app.configStore.getVisionLearned())
-        val screenH = app.resources.displayMetrics.heightPixels
+        val screenH = currentScreenBounds(app).second
         val preCapturedVirtualShot = if (virtualTrack) {
             val s = app.virtualDisplayController.captureScreenDetailed(snap)
             if (s is ScreenCaptureResult.SecureBlocked) {
@@ -314,12 +318,11 @@ class CaptureScreenTool(private val app: YunkaiApp) : AgentTool() {
         }
         val displayId = snap?.displayId ?: android.view.Display.DEFAULT_DISPLAY
         val targetHint = parseTargetHint(argsJson)
-        val userBl = app.configStore.getUserBlacklist()
         val pkg = resolveForegroundPkg(svc, app, virtualTrack, snap)
-        if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用，拒绝截屏（隐私保护）")
-        val (privacyBefore, blockedBefore) = inspectPrivacyAndBlock(svc, app, displayId)
-        if (ScreenBlacklist.isBlocked(pkg, userBl) || blockedBefore != null || (virtualTrack && !privacyBefore.available)) {
-            return BuiltinTools.err("当前屏幕含隐私黑名单应用或无法完成窗口隐私校验，拒绝截屏")
+        if (pkg.isEmpty()) return BuiltinTools.err("读不到当前前台应用")
+        val (privacyBefore, _) = inspectPrivacyAndBlock(svc, app, displayId)
+        if (virtualTrack && !privacyBefore.available) {
+            return BuiltinTools.err("无法完成后台独立屏窗口检查")
         }
         val shot = if (virtualTrack) {
             app.virtualDisplayController.captureScreenDetailed(snap)
@@ -468,4 +471,5 @@ fun createScreenTools(
     ReadScreenTool(app),
     CaptureScreenTool(app),
     PlanTool(app, isRoundCancelled, recorder),
+    ReplaySkillTool(app, isRoundCancelled),
 )

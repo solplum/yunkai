@@ -9,6 +9,29 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <package android:name="com.tencent.qqmusic" />
+        <package android:name="com.netease.cloudmusic" />
+        <package android:name="com.kugou.android" />
+        <package android:name="cn.kuwo.player" />
+        <package android:name="com.luna.music" />
+        <package android:name="com.miui.player" />
+        <package android:name="com.apple.android.music" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.ss.android.ugc.aweme" />
+        <package android:name="tv.danmaku.bili" />
+        <package android:name="com.xingin.xhs" />
+        <package android:name="com.smile.gifmaker" />
+        <package android:name="com.sina.weibo" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.android.browser" />
+        <package android:name="com.miui.calculator" />
+        <package android:name="com.android.deskclock" />
+        <package android:name="com.android.calendar" />
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.taobao.taobao" />
+        <package android:name="com.jingdong.app.mall" />
+        <package android:name="com.xunmeng.pinduoduo" />
     </queries>
     <application
         android:name=".YunkaiApp"
