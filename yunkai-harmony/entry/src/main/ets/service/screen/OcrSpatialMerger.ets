@@ -78,9 +78,24 @@ export class OcrSpatialMerger {
   }
 
   static mergeOcrWithNodes(treeNodes: ScreenDriverNode[], ocrSpans: OcrSpan[]): ScreenDriverNode[] {
-    const merged: ScreenDriverNode[] = [];
+    const merged: ScreenDriverNode[] = new Array<ScreenDriverNode>(treeNodes.length);
+    // Pre-index interactive nodes (with positive area) and text nodes once to avoid O(spans * allNodes) rescans.
+    const interactiveIdx: number[] = [];
+    const interactiveArea: number[] = [];
+    const textIdx: number[] = [];
     for (let i = 0; i < treeNodes.length; i++) {
-      merged.push(OcrSpatialMerger.cloneNode(treeNodes[i]));
+      const n = OcrSpatialMerger.cloneNode(treeNodes[i]);
+      merged[i] = n;
+      if (n.clickable || n.editable) {
+        const a = rectArea(n.bounds);
+        if (a > 0) {
+          interactiveIdx.push(i);
+          interactiveArea.push(a);
+        }
+      }
+      if (n.text !== '') {
+        textIdx.push(i);
+      }
     }
 
     const standalone: ScreenDriverNode[] = [];
@@ -97,23 +112,20 @@ export class OcrSpatialMerger {
 
       let bestIdx = -1;
       let bestScore = -1;
-      for (let j = 0; j < merged.length; j++) {
-        const node = merged[j];
-        if (!node.clickable && !node.editable) {
+      for (let j = 0; j < interactiveIdx.length; j++) {
+        const mIdx = interactiveIdx[j];
+        const b = merged[mIdx].bounds;
+        const centerHit = cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom;
+        const inter = intersectionArea(box, b);
+        if (!centerHit && inter === 0) {
           continue;
         }
-        const nArea = rectArea(node.bounds);
-        if (nArea <= 0) {
-          continue;
-        }
-        const centerHit = OcrSpatialMerger.pointInsideRect(cx, cy, node.bounds);
-        const inter = intersectionArea(box, node.bounds);
         const overlapRatio = area > 0 ? inter / area : (centerHit ? 1 : 0);
         if (centerHit || overlapRatio >= 0.45) {
-          const score = overlapRatio * 1000 - nArea * 0.0001;
+          const score = overlapRatio * 1000 - interactiveArea[j] * 0.0001;
           if (score > bestScore) {
             bestScore = score;
-            bestIdx = j;
+            bestIdx = mIdx;
           }
         }
       }
@@ -122,6 +134,7 @@ export class OcrSpatialMerger {
         const target = merged[bestIdx];
         if (target.text.trim() === '') {
           target.text = text;
+          textIdx.push(bestIdx);
         } else if (!target.text.includes(text)) {
           target.text = `${target.text} ${text}`;
         }
@@ -129,8 +142,10 @@ export class OcrSpatialMerger {
       }
 
       let dupExisting = false;
-      for (let k = 0; k < merged.length; k++) {
-        if (merged[k].text.includes(text) && OcrSpatialMerger.pointInsideRect(cx, cy, merged[k].bounds)) {
+      for (let k = 0; k < textIdx.length; k++) {
+        const tn = merged[textIdx[k]];
+        const b = tn.bounds;
+        if (cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom && tn.text.includes(text)) {
           dupExisting = true;
           break;
         }

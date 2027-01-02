@@ -29,22 +29,19 @@ export class ScreenFormat {
   // 快照 → 控件清单文本（模型可读 + 坐标可锚定，坐标=屏幕系中心点，写操作 tap 的锚定口径）。
   // 输出格式与 Android format() 逐段一致，模型提示词双端通用。
   static format(pkg: string, nodes: ScreenNode[]): string {
-    let sb: string = `当前应用: ${pkg}（可读文本节点 ${nodes.filter((n: ScreenNode): boolean => n.text !== '').length} 个）\n`;
-    let i = 0;
-    for (const n of nodes) {
-      i++;
+    const nLen = nodes.length;
+    const lines: string[] = new Array<string>(nLen + 1);
+    let textCount = 0;
+    for (let i = 0; i < nLen; i++) {
+      const n = nodes[i];
+      if (n.text !== '') { textCount++; }
       const t: string = n.isPassword ? '[密码框]' : `"${n.text}"`;
-      sb += `[${i}] `;
-      if (n.cls !== '') {
-        sb += `${n.cls} `;
-      }
-      sb += `${t} @(${n.cx},${n.cy})`;
-      if (n.clickable) {
-        sb += ' 可点击';
-      }
-      sb += '\n';
+      const clsPart = n.cls !== '' ? `${n.cls} ` : '';
+      const clickPart = n.clickable ? ' 可点击' : '';
+      lines[i + 1] = `[${i + 1}] ${clsPart}${t} @(${n.cx},${n.cy})${clickPart}`;
     }
-    return sb.trimEnd();
+    lines[0] = `当前应用: ${pkg}（可读文本节点 ${textCount} 个）`;
+    return lines.join('\n');
   }
 }
 
