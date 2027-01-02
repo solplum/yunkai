@@ -52,37 +52,62 @@ class SearchClient(private val cfg: AppConfig) {
             "我", "你", "他", "她", "它", "我们", "你们", "吗", "呢", "吧", "啊", "呀",
             "的", "了", "是", "有", "和", "与", "或", "都", "也", "很", "被", "把", "让", "对", "关于",
         )
-        private val STOPWORDS_RE: Regex = Regex(
-            STOPWORDS.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) },
-        )
-        private val PUNCT_RE: Regex = Regex("[，。？！、：；“”‘’（）《》【】,?!:;'\"()\\[\\]{}]")
-        private val WS_RE: Regex = Regex("\\s+")
-        private val TAG_RE: Regex = Regex("<[^>]+>")
-        private val NUM_ENTITY_RE: Regex = Regex("&#(\\d+);")
-        private val BING_BLOCK_RE: Regex = Regex(
-            "<li class=\"b_algo\"[\\s\\S]*?<h2[^>]*><a[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>[\\s\\S]*?</li>",
-            RegexOption.IGNORE_CASE,
-        )
-        private val BING_SNIP_RE: Regex = Regex("<p[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+        private val STOPWORDS_BY_FIRST: Map<Char, List<String>> = STOPWORDS
+            .sortedByDescending { it.length }
+            .groupBy { it[0] }
+
+        private fun isPunct(c: Char): Boolean = when (c) {
+            '，', '。', '？', '！', '、', '：', '；', '“', '”', '‘', '’',
+            '（', '）', '《', '》', '【', '】', ',', '?', '!', ':', ';',
+            '\'', '"', '(', ')', '[', ']', '{', '}' -> true
+            else -> false
+        }
 
         // 纯函数：自然语言问题 → 空格分隔的关键词串；全被停用词吃掉则回退原句
         fun extractKeywords(q: String): String {
             val trimmed = q.trim()
             if (trimmed.isEmpty()) return ""
-            // Preserve sequential stopword order semantics via single-pass regex over sorted stopwords.
-            val stripped = STOPWORDS_RE.replace(trimmed, " ")
-            val noPunct = PUNCT_RE.replace(stripped, " ")
+            val n = trimmed.length
             val parts = ArrayList<String>(6)
+            val wordBuf = StringBuilder()
             var i = 0
-            val n = noPunct.length
-            while (i < n && parts.size < 6) {
-                while (i < n && noPunct[i].isWhitespace()) i++
-                if (i >= n) break
-                val start = i
-                while (i < n && !noPunct[i].isWhitespace()) i++
-                val w = noPunct.substring(start, i)
-                if (!parts.contains(w)) parts.add(w)
+
+            fun flushWord() {
+                if (wordBuf.isNotEmpty()) {
+                    if (parts.size < 6) {
+                        val w = wordBuf.toString()
+                        if (!parts.contains(w)) parts.add(w)
+                    }
+                    wordBuf.setLength(0)
+                }
             }
+
+            while (i < n && parts.size < 6) {
+                val c = trimmed[i]
+                if (c.isWhitespace() || isPunct(c)) {
+                    flushWord()
+                    i++
+                    continue
+                }
+                val bucket = STOPWORDS_BY_FIRST[c]
+                var matchedLen = 0
+                if (bucket != null) {
+                    for (sw in bucket) {
+                        if (i + sw.length <= n && trimmed.startsWith(sw, i)) {
+                            matchedLen = sw.length
+                            break
+                        }
+                    }
+                }
+                if (matchedLen > 0) {
+                    flushWord()
+                    i += matchedLen
+                } else {
+                    wordBuf.append(c)
+                    i++
+                }
+            }
+            flushWord()
             if (parts.isEmpty()) return trimmed
             return parts.joinToString(" ")
         }
@@ -145,6 +170,13 @@ class SearchClient(private val cfg: AppConfig) {
             }
             hits
         }
+
+        private val TAG_RE: Regex = Regex("<[^>]+>")
+        private val BING_BLOCK_RE: Regex = Regex(
+            "<li class=\"b_algo\"[\\s\\S]*?<h2[^>]*><a[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>[\\s\\S]*?</li>",
+            RegexOption.IGNORE_CASE,
+        )
+        private val BING_SNIP_RE: Regex = Regex("<p[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
 
         // 实体解码：命名实体 + 数字实体（顺序与鸿蒙版一致）
         fun decodeEntities(s: String): String {

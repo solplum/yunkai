@@ -48,46 +48,122 @@ object HtmlGuard {
     private val HEAD_OPEN_RE = Regex("<head([^>]*)>", RegexOption.IGNORE_CASE)
     private val HTML_OPEN_RE = Regex("<html([^>]*)>", RegexOption.IGNORE_CASE)
 
+    private const val F_SCRIPT = 1
+    private const val F_ON = 2
+    private const val F_PSEUDO = 4
+    private const val F_IFRAME = 8
+    private const val F_META_REFRESH = 16
+    private const val F_OBJECT = 32
+    private const val F_EMBED = 64
+    private const val F_BASE = 128
+    private const val F_HEAD = 256
+    private const val F_VIEWPORT = 512
+    private const val F_HTML = 1024
+
+    private fun lowerAscii(c: Char): Char = if (c in 'A'..'Z') (c.code + 32).toChar() else c
+
+    private fun asciiMatchAt(s: String, pos: Int, lowerLit: String): Boolean {
+        val len = lowerLit.length
+        if (pos + len > s.length) return false
+        for (k in 0 until len) {
+            if (lowerAscii(s[pos + k]) != lowerLit[k]) return false
+        }
+        return true
+    }
+
+    // Single linear ASCII scan computing all gate flags in one pass (avoids 9x Unicode ignoreCase scans).
+    private fun scanFlags(t: String): Int {
+        val n = t.length
+        var flags = 0
+        var hasMeta = false
+        var hasRefresh = false
+        var i = 0
+        while (i < n) {
+            val c = t[i]
+            if (c == '<' && i + 4 < n) {
+                val c1 = lowerAscii(t[i + 1])
+                when (c1) {
+                    's' -> if (asciiMatchAt(t, i + 1, "script")) flags = flags or F_SCRIPT
+                    'i' -> if (asciiMatchAt(t, i + 1, "iframe")) flags = flags or F_IFRAME
+                    'm' -> if (asciiMatchAt(t, i + 1, "meta")) hasMeta = true
+                    'o' -> if (asciiMatchAt(t, i + 1, "object")) flags = flags or F_OBJECT
+                    'e' -> if (asciiMatchAt(t, i + 1, "embed")) flags = flags or F_EMBED
+                    'b' -> if (asciiMatchAt(t, i + 1, "base")) flags = flags or F_BASE
+                    'h' -> {
+                        if (asciiMatchAt(t, i + 1, "head")) flags = flags or F_HEAD
+                        else if (asciiMatchAt(t, i + 1, "html")) flags = flags or F_HTML
+                    }
+                }
+            } else if ((c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000C') && i + 3 < n) {
+                val c1 = lowerAscii(t[i + 1])
+                val c2 = lowerAscii(t[i + 2])
+                if ((flags and F_ON) == 0 && c1 == 'o' && c2 == 'n') {
+                    val c3 = t[i + 3]
+                    if (c3 in 'a'..'z' || c3 in 'A'..'Z') {
+                        var j = i + 4
+                        while (j < n && (t[j] in 'a'..'z' || t[j] in 'A'..'Z')) j++
+                        while (j < n && (t[j] == ' ' || t[j] == '\t' || t[j] == '\n' || t[j] == '\r')) j++
+                        if (j < n && t[j] == '=') flags = flags or F_ON
+                    }
+                }
+            } else {
+                val lc = lowerAscii(c)
+                if (lc == 'j' && (flags and F_PSEUDO) == 0 && asciiMatchAt(t, i, "javascript")) {
+                    flags = flags or F_PSEUDO
+                } else if (lc == 'v' && (flags and F_PSEUDO) == 0 && asciiMatchAt(t, i, "vbscript")) {
+                    flags = flags or F_PSEUDO
+                } else if (lc == 'r' && !hasRefresh && asciiMatchAt(t, i, "refresh")) {
+                    hasRefresh = true
+                } else if (lc == 'n' && (flags and F_VIEWPORT) == 0 && asciiMatchAt(t, i, "name=\"viewport\"")) {
+                    flags = flags or F_VIEWPORT
+                }
+            }
+            i++
+        }
+        if (hasMeta && hasRefresh) flags = flags or F_META_REFRESH
+        return flags
+    }
+
     fun sanitize(raw: String): String? {
         var t = raw.trim()
         if (t.startsWith("```")) {
             t = FENCE_TAIL_RE.replace(FENCE_HEAD_RE.replace(t, ""), "").trim()
         }
-        val startsDoctype = t.length >= 14 && t.regionMatches(0, "<!doctype html", 0, 14, ignoreCase = true)
-        if (!startsDoctype && t.indexOf("<html", ignoreCase = true) < 0) return null
+        val startsDoctype = t.length >= 14 && asciiMatchAt(t, 0, "<!doctype html")
+        var flags = scanFlags(t)
+        if (!startsDoctype && (flags and F_HTML) == 0) return null
 
-        if (t.indexOf("<script", ignoreCase = true) >= 0) {
+        if ((flags and F_SCRIPT) != 0) {
             t = SCRIPT_BLOCK_RE.replace(t, "")
             t = SCRIPT_TAG_RE.replace(t, "")
         }
-        if (hasInlineEventCandidate(t)) {
+        if ((flags and F_ON) != 0) {
             t = ON_DQ_RE.replace(t, "")
             t = ON_SQ_RE.replace(t, "")
             t = ON_BARE_RE.replace(t, "")
         }
-        if (t.indexOf("javascript", ignoreCase = true) >= 0 || t.indexOf("vbscript", ignoreCase = true) >= 0) {
+        if ((flags and F_PSEUDO) != 0) {
             t = PSEUDO_PROTO_RE.replace(t, "$1\"\"")
         }
-        if (t.indexOf("<iframe", ignoreCase = true) >= 0) {
+        if ((flags and F_IFRAME) != 0) {
             t = IFRAME_BLOCK_RE.replace(t, "")
             t = IFRAME_TAG_RE.replace(t, "")
         }
-        if (t.indexOf("<meta", ignoreCase = true) >= 0 && t.indexOf("refresh", ignoreCase = true) >= 0) {
+        if ((flags and F_META_REFRESH) != 0) {
             t = META_REFRESH_RE.replace(t, "")
         }
-        if (t.indexOf("<object", ignoreCase = true) >= 0) {
+        if ((flags and F_OBJECT) != 0) {
             t = OBJECT_BLOCK_RE.replace(t, "")
             t = OBJECT_TAG_RE.replace(t, "")
         }
-        if (t.indexOf("<embed", ignoreCase = true) >= 0) {
+        if ((flags and F_EMBED) != 0) {
             t = EMBED_TAG_RE.replace(t, "")
         }
-        if (t.indexOf("<base", ignoreCase = true) >= 0) {
+        if ((flags and F_BASE) != 0) {
             t = BASE_TAG_RE.replace(t, "")
         }
-        if (t.indexOf("name=\"viewport\"", ignoreCase = true) < 0) {
-            val headIdx = t.indexOf("<head", ignoreCase = true)
-            if (headIdx >= 0) {
+        if ((flags and F_VIEWPORT) == 0) {
+            if ((flags and F_HEAD) != 0) {
                 t = HEAD_OPEN_RE.replace(t) { m -> "<head${m.groupValues[1]}>$VIEWPORT_META" }
             } else {
                 t = HTML_OPEN_RE.replace(t) { m -> "<html${m.groupValues[1]}><head>$VIEWPORT_META</head>" }
@@ -95,28 +171,5 @@ object HtmlGuard {
         }
         if (t.length > MAX_HTML_LEN) return null
         return t
-    }
-
-    private fun hasInlineEventCandidate(t: String): Boolean {
-        val n = t.length
-        var i = 0
-        while (i + 3 < n) {
-            val c = t[i]
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000C') {
-                val c1 = t[i + 1]
-                val c2 = t[i + 2]
-                if ((c1 == 'o' || c1 == 'O') && (c2 == 'n' || c2 == 'N')) {
-                    val c3 = t[i + 3]
-                    if (c3 in 'a'..'z' || c3 in 'A'..'Z') {
-                        var j = i + 4
-                        while (j < n && (t[j] in 'a'..'z' || t[j] in 'A'..'Z')) j++
-                        while (j < n && (t[j] == ' ' || t[j] == '\t' || t[j] == '\n' || t[j] == '\r')) j++
-                        if (j < n && t[j] == '=') return true
-                    }
-                }
-            }
-            i++
-        }
-        return false
     }
 }
