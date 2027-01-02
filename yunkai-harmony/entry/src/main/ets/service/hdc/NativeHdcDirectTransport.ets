@@ -33,6 +33,7 @@ interface DisplayCapsPayload {
 const REMOTE_TMP_PREFIX: string = '/data/local/tmp/yunkai_direct_';
 const DUMP_SEP_AFTER: string = '__YK_DUMP_AFTER__';
 const DUMP_SEP_JSON: string = '__YK_DUMP_JSON__';
+const CAP_SEP_B64: string = '__YK_CAP_B64__';
 
 function isValidPort(port: number): boolean {
   return Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -247,7 +248,7 @@ export class NativeHdcDirectTransport implements HdcTransport {
         return { ok: false, displayId: displayId, detail: `dumpLayout_failed:${res.detail}` };
       }
       const afterIdx = res.stdout.indexOf(DUMP_SEP_AFTER);
-      const jsonIdx = res.stdout.indexOf(DUMP_SEP_JSON);
+      const jsonIdx = afterIdx >= 0 ? res.stdout.indexOf(DUMP_SEP_JSON, afterIdx + DUMP_SEP_AFTER.length) : -1;
       if (afterIdx < 0 || jsonIdx <= afterIdx) {
         return { ok: false, displayId: displayId, detail: 'read_layout_failed:missing_sentinel' };
       }
@@ -273,13 +274,18 @@ export class NativeHdcDirectTransport implements HdcTransport {
       const capCmd = displayId > 0
         ? `snapshot_display -i ${displayId} -f ${remote}`
         : `snapshot_display -f ${remote}`;
-      // Coalesce snapshot + base64 + cleanup into ONE HDC shell round-trip (3 -> 1).
-      const cmd = `${capCmd} && base64 ${remote}; _rc=$?; rm -f ${remote}; exit $_rc`;
+      // Coalesce snapshot + sentinel + base64 + cleanup into ONE HDC shell round-trip (3 -> 1).
+      // Sentinel isolates base64 payload from any stdout/stderr banner printed by snapshot_display.
+      const cmd = `${capCmd} && echo "" && echo "${CAP_SEP_B64}" && base64 ${remote}; _rc=$?; rm -f ${remote}; exit $_rc`;
       const b64Res = await client.execShell(cmd, true, 30000);
       if (!b64Res.ok) {
         return { ok: false, displayId: displayId, detail: `screencap_failed:${b64Res.detail}` };
       }
-      const cleanB64 = stripAsciiWhitespace(b64Res.stdout);
+      const sepIdx = b64Res.stdout.indexOf(CAP_SEP_B64);
+      if (sepIdx < 0) {
+        return { ok: false, displayId: displayId, detail: 'screencap_missing_sentinel' };
+      }
+      const cleanB64 = stripAsciiWhitespace(b64Res.stdout.slice(sepIdx + CAP_SEP_B64.length));
       if (cleanB64 === '') {
         return { ok: false, displayId: displayId, detail: 'empty_screencap_base64' };
       }

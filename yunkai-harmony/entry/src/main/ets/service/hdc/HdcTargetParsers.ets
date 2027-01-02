@@ -224,6 +224,11 @@ export function hasValidImageBase64Header(cleanB64: string, b64: util.Base64Help
   if (cleanB64.length < 1368) {
     return false;
   }
+  const pad = cleanB64.endsWith('==') ? 2 : (cleanB64.endsWith('=') ? 1 : 0);
+  const decodedLen = Math.floor((cleanB64.length * 3) / 4) - pad;
+  if (decodedLen <= 1024) {
+    return false;
+  }
   let head: Uint8Array;
   try {
     head = b64.decodeSync(cleanB64.slice(0, 8));
