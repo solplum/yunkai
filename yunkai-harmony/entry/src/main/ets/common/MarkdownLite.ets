@@ -1,10 +1,7 @@
-// B2 轻量 markdown 渲染（与 Android MarkdownLite.kt 语义对齐）：
-// 行内 **bold** / *italic* / `code`；块级 #/##/### 标题、- 与 * 列表。
-// 只覆盖讲解页高频语法，不追求完整 GFM——复杂结构（表格/嵌套列表/围栏代码块）保持纯文本不丢内容。
-// 用法：MarkdownText({ text: m.content }) 套用气泡 modifier 链（背景/圆角/边框照旧挂在组件上）。
+import { SkinScheme, ARCHITECTURAL_LIGHT } from '../theme/Schemes';
+import { ThemeTokens } from '../theme/ThemeTokens';
+import { CopyMorphBtn } from '../pages/components/MicroWidgets';
 
-// 行内片段：一段连续同风格文本
-import { SkinScheme, CLEAR_LIGHT } from '../theme/Schemes';
 export class MdSpan {
   text: string = '';
   bold: boolean = false;
@@ -12,13 +9,17 @@ export class MdSpan {
   code: boolean = false;
 }
 
-// 块级行：kind 'h' 标题 / 'li' 列表 / 'p' 普通段 / 'blank' 空行
 export class MdLine {
   kind: string = 'p';
   body: string = '';
 }
 
-// 行分类 + 剥前缀（trimEnd 后判定，尾随空格不影响）
+export class MdBlock {
+  kind: string = 'p'; // 'h' | 'li' | 'p' | 'blank' | 'code'
+  body: string = '';
+  lang: string = '';
+}
+
 export function mdLineKind(line: string): string {
   const t: string = line.trimEnd();
   if (t === '') { return 'blank'; }
@@ -36,7 +37,6 @@ export function mdStrip(line: string): string {
   return t;
 }
 
-// 行内解析：**bold**、`code`、*italic*（code 内不解析其他标记；未闭合标记按原字输出不丢内容）
 export function mdInlineSpans(text: string): MdSpan[] {
   const out: MdSpan[] = [];
   let buf: string = '';
@@ -89,24 +89,59 @@ export function mdInlineSpans(text: string): MdSpan[] {
   return out;
 }
 
-// assistant 文本气泡/流式气泡的 markdown 渲染：逐行分块，行内 Span 着风格。
-// 颜色与字体随使用处 Text 属性继承（气泡里是 text_hi + Sora）。
+export function parseMdBlocks(text: string): MdBlock[] {
+  const lines: string[] = text.split('\n');
+  const out: MdBlock[] = [];
+  let i: number = 0;
+  while (i < lines.length) {
+    const trimmed: string = lines[i].trimEnd();
+    if (trimmed.startsWith('```')) {
+      const lang: string = trimmed.substring(3).trim();
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trimEnd().startsWith('```')) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) { i++; }
+      const b: MdBlock = new MdBlock();
+      b.kind = 'code';
+      b.lang = lang !== '' ? lang : 'code';
+      b.body = buf.join('\n');
+      out.push(b);
+    } else {
+      const b: MdBlock = new MdBlock();
+      b.kind = mdLineKind(lines[i]);
+      b.body = mdStrip(lines[i]);
+      out.push(b);
+      i++;
+    }
+  }
+  return out;
+}
+
 @Component
 export struct MarkdownText {
   @Prop text: string = '';
-  @StorageProp('scheme') scheme: SkinScheme = CLEAR_LIGHT;
+  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  onCopyCode: () => void = (): void => {};
 
   @Builder
   spansOf(body: string) {
     ForEach(mdInlineSpans(body), (s: MdSpan, i: number) => {
       if (s.bold && s.code) {
-        Span(s.text).fontWeight(FontWeight.Bold).fontFamily('monospace')
+        Span(s.text)
+          .fontWeight(FontWeight.Bold)
+          .fontFamily('monospace')
+          .fontColor(this.scheme.inlineCodeText)
       } else if (s.bold) {
         Span(s.text).fontWeight(FontWeight.Bold)
       } else if (s.italic) {
         Span(s.text).fontStyle(FontStyle.Italic)
       } else if (s.code) {
-        Span(s.text).fontFamily('monospace')
+        Span(s.text)
+          .fontFamily('monospace')
+          .fontColor(this.scheme.inlineCodeText)
       } else {
         Span(s.text)
       }
@@ -114,56 +149,83 @@ export struct MarkdownText {
   }
 
   @Builder
-  lineNode(ln: MdLine) {
-    if (ln.kind === 'h') {
-      Text(ln.body)
+  blockNode(bl: MdBlock) {
+    if (bl.kind === 'code') {
+      Column({ space: 6 }) {
+        Row() {
+          Text(bl.lang.toUpperCase())
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .letterSpacing(0.8)
+            .fontColor('#A1A1AA')
+            .fontFamily('monospace')
+            .layoutWeight(1)
+          CopyMorphBtn({
+            content: bl.body,
+            darkSurface: true,
+            onCopied: (): void => { this.onCopyCode(); }
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Divider().strokeWidth(0.5).color('#24FFFFFF')
+
+        Text(bl.body)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontFamily('monospace')
+          .fontColor(this.scheme.codeText)
+          .width('100%')
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 10 })
+      .margin({ top: 4, bottom: 4 })
+      .borderRadius(12)
+      .backgroundColor(this.scheme.codeBg)
+      .border({
+        width: ThemeTokens.BORDER_W,
+        color: '#24FFFFFF'
+      })
+    } else if (bl.kind === 'h') {
+      Text(bl.body)
         .fontSize(16)
         .lineHeight(25)
+        .letterSpacing(-0.2)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.scheme.textHi)
-        .fontFamily('Sora, HarmonyOS Sans')
-    } else if (ln.kind === 'li') {
+        .fontFamily(ThemeTokens.FONT_SORA)
+    } else if (bl.kind === 'li') {
       Text() {
         Span('• ')
-        this.spansOf(ln.body)
+        this.spansOf(bl.body)
       }
-        .fontSize(14)
-        .lineHeight(23)
-        .fontColor(this.scheme.textHi)
-        .fontFamily('Sora, HarmonyOS Sans')
-    } else if (ln.kind === 'blank') {
+      .fontSize(14)
+      .lineHeight(23)
+      .fontColor(this.scheme.textHi)
+      .fontFamily(ThemeTokens.FONT_SORA)
+    } else if (bl.kind === 'blank') {
       Text(' ')
         .fontSize(14)
-        .lineHeight(14)
+        .lineHeight(12)
     } else {
       Text() {
-        this.spansOf(ln.body)
+        this.spansOf(bl.body)
       }
-        .fontSize(14)
-        .lineHeight(23)
-        .fontColor(this.scheme.textHi)
-        .fontFamily('Sora, HarmonyOS Sans')
+      .fontSize(14)
+      .lineHeight(23)
+      .fontColor(this.scheme.textHi)
+      .fontFamily(ThemeTokens.FONT_SORA)
     }
-  }
-
-  private lineList(): MdLine[] {
-    const parts: string[] = this.text.split('\n');
-    const out: MdLine[] = [];
-    for (const line of parts) {
-      const ln: MdLine = new MdLine();
-      ln.kind = mdLineKind(line);
-      ln.body = mdStrip(line);
-      out.push(ln);
-    }
-    return out;
   }
 
   build() {
-    Column() {
-      ForEach(this.lineList(), (ln: MdLine, i: number) => {
-        this.lineNode(ln)
-      }, (ln: MdLine, i: number) => `ln_${i}`)
+    Column({ space: 1 }) {
+      ForEach(parseMdBlocks(this.text), (bl: MdBlock, i: number) => {
+        this.blockNode(bl)
+      }, (bl: MdBlock, i: number) => `bl_${i}_${bl.kind}_${bl.body.length}`)
     }
     .alignItems(HorizontalAlign.Start)
+    .width('100%')
   }
 }

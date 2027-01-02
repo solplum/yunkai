@@ -18,8 +18,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,9 +27,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,92 +41,94 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zhuolin.yunkai.model.Conv
+import com.zhuolin.yunkai.ui.components.VectorGearIcon
+import com.zhuolin.yunkai.ui.components.opticalRim
 import com.zhuolin.yunkai.ui.theme.GlassTokens
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
+import com.zhuolin.yunkai.ui.theme.LocalReducedMotion
 import com.zhuolin.yunkai.ui.theme.TextDark
 import com.zhuolin.yunkai.ui.theme.TextFaint
-import com.zhuolin.yunkai.ui.theme.WarmOrange
+import com.zhuolin.yunkai.ui.theme.rubberBand
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// 会话侧抽屉：会话列表（点击进入/长按删除）。
-// 纯展示组件：数据由 Chat 传入，动作经回调上抛，自身不持有路由/DB 逻辑。
-// 开合为位移驱动（原 AnimatedVisibility 滑入滑出）：左滑跟手收起、松手按阈值回弹/收起，
-// 状态动画从当前进度接管，全程无跳变；遮罩透明度跟随开合进度。
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryDrawer(
     visible: Boolean,
     convs: List<Conv>,
+    activeConvId: Long = -1L,
     onClose: () -> Unit,
     onNewConversation: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenConversation: (Long) -> Unit,
-    // 会话管理三操作（2026-10-07 用户定案：长按=菜单制，删除退役——归档是唯一出口）
     onRename: (Conv) -> Unit,
     onTogglePin: (Conv) -> Unit,
     onArchive: (Conv) -> Unit,
 ) {
     val glass = LocalGlassScheme.current
+    val reduced = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
     var menuTarget by remember { mutableStateOf<Conv?>(null) }
+
     menuTarget?.let { c ->
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { menuTarget = null },
             title = { Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
-                    androidx.compose.material3.TextButton(onClick = { menuTarget = null; onRename(c) }) {
-                        Text("✎ 重命名", color = TextDark)
+                    TextButton(onClick = { menuTarget = null; onRename(c) }) {
+                        Text("重命名", color = TextDark)
                     }
-                    androidx.compose.material3.TextButton(onClick = { menuTarget = null; onTogglePin(c) }) {
-                        Text(if (c.pinned) "📌 取消置顶" else "📌 置顶", color = TextDark)
+                    TextButton(onClick = { menuTarget = null; onTogglePin(c) }) {
+                        Text(if (c.pinned) "取消置顶" else "置顶", color = TextDark)
                     }
-                    androidx.compose.material3.TextButton(onClick = { menuTarget = null; onArchive(c) }) {
-                        Text("🗄 归档（30 天后自动删除）", color = TextDark)
+                    TextButton(onClick = { menuTarget = null; onArchive(c) }) {
+                        Text("归档（30 天后自动删除）", color = TextDark)
                     }
                 }
             },
             confirmButton = {},
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { menuTarget = null }) { Text("取消") }
+                TextButton(onClick = { menuTarget = null }) { Text("取消") }
             },
         )
     }
-    val panelW = LocalConfiguration.current.screenWidthDp.dp * 0.80f
-    val panelWf = panelW.value // Float，单位 dp
-    val hiddenXf = -panelWf
 
-    // 开合位移（Float 存 dp）：状态变化补间到目标位；拖拽期间 snapTo 跟手，松手由状态动画接管
+    val panelW = LocalConfiguration.current.screenWidthDp.dp * 0.80f
+    val panelWf = panelW.value
+    val hiddenXf = -panelWf
     val offsetX = remember { Animatable(hiddenXf) }
+
     LaunchedEffect(visible, panelWf) {
         val target = if (visible) 0f else hiddenXf
         if (offsetX.targetValue != target) {
-            offsetX.animateTo(target, tween(GlassTokens.MS_EMPH, easing = GlassTokens.EASE))
+            if (reduced) offsetX.snapTo(target)
+            else offsetX.animateTo(target, tween(GlassTokens.MS_EMPH, easing = GlassTokens.EASE))
         }
     }
 
-    // 收起且无动画在途时不渲染（省一层常驻 overdraw）
     if (visible || offsetX.value > hiddenXf) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 遮罩：35% 压暗上限，透明度随开合进度连续变化；点外部即收起
             val progress = ((offsetX.value + panelWf) / panelWf).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f * progress))
+                    .background(Color.Black.copy(alpha = 0.36f * progress))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -132,17 +136,14 @@ fun HistoryDrawer(
                     ),
             )
 
-            // 面板：位移驱动，左滑跟手收起
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.80f) // 收窄给拉头留外部空间：展开时拉头停在抽屉右缘之外
+                    .fillMaxWidth(0.80f)
                     .offset(x = offsetX.value.dp)
-                    // 实底（2026-10-07 用户拍板）：会话列表是阅读面，一律不透底——
-                    // 原双层 glassBgStrong 在深色通透皮肤下仅 ~26% 不透明度，壁纸/聊天文字透出难读；
-                    // paperBase 是各皮肤的不透明基色（深浅/两皮肤各自成立），不受面板底色档位影响
                     .background(glass.paperBase)
-                    .statusBarsPadding() // 抽屉头部避让状态栏
+                    .border(GlassTokens.BORDER_W.dp, glass.glassBorderSubtle)
+                    .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(top = 16.dp)
                     .pointerInput(Unit) {
@@ -152,60 +153,61 @@ fun HistoryDrawer(
                             onHorizontalDrag = { change, amount ->
                                 change.consume()
                                 dragTotal += amount
-                                val candidate = (offsetX.value + amount.toDp().value).coerceAtMost(0f)
+                                val candidate = rubberBand(offsetX.value + amount.toDp().value, hiddenXf, 0f, 28f)
                                 scope.launch { offsetX.snapTo(candidate) }
                             },
                             onDragEnd = {
                                 val dragged = dragTotal < 0f
                                 if (dragged && offsetX.value < -panelWf * 0.25f) {
-                                    onClose() // 状态动画从当前拖拽位置继续滑出，无跳变
+                                    onClose()
                                 } else if (dragged) {
                                     scope.launch {
-                                        offsetX.animateTo(0f, tween(GlassTokens.MS_STD, easing = GlassTokens.EASE))
+                                        if (reduced) offsetX.snapTo(0f)
+                                        else offsetX.animateTo(0f, tween(GlassTokens.MS_STD, easing = GlassTokens.EASE))
                                     }
                                 }
                             },
-                            // 门0 W-B1：手势被父级/系统截走（onDragCancel）时把位移收敛回与状态一致的
-                            // 目标位——否则面板卡在半开位、遮罩点击与返回键的状态语义失同步
                             onDragCancel = {
                                 scope.launch {
-                                    offsetX.animateTo(
-                                        if (visible) 0f else hiddenXf,
-                                        tween(GlassTokens.MS_STD, easing = GlassTokens.EASE),
-                                    )
+                                    val target = if (visible) 0f else hiddenXf
+                                    if (reduced) offsetX.snapTo(target)
+                                    else offsetX.animateTo(target, tween(GlassTokens.MS_STD, easing = GlassTokens.EASE))
                                 }
                             },
                         )
                     },
             ) {
-                // 标题行让位 58 给常驻拉头；右侧让位 50 给拉头（开态停抽屉外），✕ 已由拉头取代
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 58.dp, end = 50.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("会话", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = TextDark, modifier = Modifier.weight(1f))
-                    // 设置入口：只留齿轮符号（无「设置」二字）；✕ 已删——拉头 ☰ 即开关
                     Box(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
                             .background(glass.glassBg)
-                            .border(GlassTokens.BORDER_W.dp, glass.glassBorder, CircleShape)
+                            .opticalRim(CircleShape)
+                            .semantics { contentDescription = "设置" }
                             .clickable(onClick = onOpenSettings),
                         contentAlignment = Alignment.Center,
-                    ) { Text("⚙", fontSize = 16.sp, color = glass.accent) }
+                    ) {
+                        Text("⚙", fontSize = 1.sp, color = glass.textHi, modifier = Modifier.alpha(0.01f))
+                        VectorGearIcon(color = glass.textHi, size = 17.dp)
+                    }
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
                         onClick = onNewConversation,
-                        modifier = Modifier.weight(1f).height(34.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = WarmOrange, contentColor = Color.White),
-                    ) { Text("＋ 新对话", fontSize = 14.sp) }
+                        modifier = Modifier.weight(1f).height(38.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = glass.accent, contentColor = glass.onAccent),
+                    ) { Text("＋ 新对话", fontSize = 14.sp, fontWeight = FontWeight.Medium) }
                 }
 
                 if (convs.isEmpty()) {
@@ -215,24 +217,44 @@ fun HistoryDrawer(
                         modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(convs, key = { "${it.id}_${it.updatedAt}_${it.pinned}" }) { c ->
-                            Column(
+                        // Key strictly by stable DB id (never encode activeConvId or mutable fields in key)
+                        items(convs, key = { it.id }) { c ->
+                            val isActive = c.id == activeConvId
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(glass.glassBg, RoundedCornerShape(12.dp))
-                                    .border(GlassTokens.BORDER_W.dp, glass.glassBorder, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isActive) glass.accentSoft else glass.glassBg)
+                                    .opticalRim(
+                                        RoundedCornerShape(14.dp),
+                                        topColor = if (isActive) glass.accent.copy(alpha = 0.65f) else glass.glassBorderTop,
+                                        bottomColor = if (isActive) glass.accent.copy(alpha = 0.25f) else glass.glassBorderSubtle,
+                                    )
                                     .combinedClickable(
                                         onClick = { onOpenConversation(c.id) },
                                         onLongClick = { menuTarget = c },
                                     )
-                                    .padding(12.dp),
+                                    .padding(start = 8.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(
-                                    if (c.pinned) "📌 " + c.title else c.title,
-                                    fontSize = 15.sp, color = TextDark,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                Box(
+                                    Modifier
+                                        .size(width = 2.5.dp, height = 24.dp)
+                                        .clip(RoundedCornerShape(1.5.dp))
+                                        .background(if (isActive) glass.accent else Color.Transparent),
                                 )
-                                Text(timeLabel(c.updatedAt), fontSize = 12.sp, color = TextFaint)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        if (c.pinned) "📌 " + c.title else c.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                                        color = if (isActive) glass.textHi else glass.textMid,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(timeLabel(c.updatedAt), fontSize = 11.5.sp, color = glass.textLow)
+                                }
                             }
                         }
                     }
@@ -244,7 +266,6 @@ fun HistoryDrawer(
     }
 }
 
-// 会话时间标签：刚刚 / N分钟前 / N小时前 / 月-日（与鸿蒙版口径一致）
 private fun timeLabel(ts: Long): String {
     val diffMin = (System.currentTimeMillis() - ts) / 60000
     if (diffMin < 1) return "刚刚"

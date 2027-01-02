@@ -27,7 +27,7 @@ private val CodeBlockStyle = SpanStyle(
 private val OrderedPrefix = Regex("^\\d{1,3}[.)]\\s")
 
 // 结构化块：isCode=true 时 codeText 为未加样式的原文（复制按钮用）
-data class MdBlock(val an: AnnotatedString, val isCode: Boolean = false, val codeText: String = "")
+data class MdBlock(val an: AnnotatedString, val isCode: Boolean = false, val codeText: String = "", val lang: String = "")
 
 // 行内解析：**bold**、*italic*、`code`（code 内不解析其他标记）
 private fun parseInline(text: String): List<MdToken> {
@@ -91,21 +91,21 @@ fun renderMarkdownBlocks(text: String): List<MdBlock> {
         when {
             trimmed.isBlank() -> { result.add(MdBlock(an = buildAnnotatedString { append(" ") })); i++ }
             trimmed.startsWith("```") -> {
-                // 围栏代码块：首行（含语言标注）跳过，收集到闭合围栏或文本结束
+                val lang = trimmed.removePrefix("```").trim()
                 val buf = StringBuilder()
                 i++
                 while (i < lines.size && !lines[i].trimEnd().startsWith("```")) {
                     buf.append(lines[i]).append('\n')
                     i++
                 }
-                if (i < lines.size) i++   // 吃掉闭合围栏
+                if (i < lines.size) i++
                 val body = buf.toString().trimEnd('\n')
                 result.add(if (body.isEmpty()) {
                     MdBlock(an = buildAnnotatedString { append(" ") })
                 } else {
                     MdBlock(
                         an = buildAnnotatedString { withStyle(CodeBlockStyle) { append(body) } },
-                        isCode = true, codeText = body,
+                        isCode = true, codeText = body, lang = lang,
                     )
                 })
             }

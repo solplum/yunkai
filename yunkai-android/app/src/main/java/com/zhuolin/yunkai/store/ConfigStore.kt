@@ -94,36 +94,80 @@ class ConfigStore(
         editStore { p -> p[K_THEME_MODE] = mode }
     }
 
-    // 皮肤（clear 通透 | aurora 极光）：与 themeMode 同理选中即写，
-    // MainActivity 订阅本 Flow 重选 scheme 实例（ui/theme/Glass.kt schemeFor）
-    val skinFlow: Flow<String> = ctx.dataStore.data.map { it[K_SKIN] ?: SKIN_CLEAR }
-
-    suspend fun getSkin(): String = ctx.dataStore.data.first()[K_SKIN] ?: SKIN_CLEAR
-
-    suspend fun setSkin(skin: String) {
-        editStore { p -> p[K_SKIN] = skin }
+    val activeThemeIdFlow: Flow<String> = ctx.dataStore.data.map {
+        it[K_ACTIVE_THEME_ID]?.takeIf { id -> id.isNotBlank() } ?: com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
     }
 
-    // 面板底色（悬浮面板可读性）：透明面板浮在任意 app 上，深色通透皮肤玻璃只有 14% 白，
-    // 背景干扰实测难读（真机 2026-09-25 用户反馈）。三档：clear 通透（现状玻璃）/
-    // soft 适中（默认，加半层实底）/ solid 实底（近不透明）。写入即生效（FlashPanelHost 订阅本 flow）
+    suspend fun getActiveThemeId(): String =
+        ctx.dataStore.data.first()[K_ACTIVE_THEME_ID]?.takeIf { it.isNotBlank() }
+            ?: com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
+
+    suspend fun setActiveThemeId(id: String) {
+        val next = id.trim().ifEmpty { com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID }
+        editStore { p -> p[K_ACTIVE_THEME_ID] = next }
+    }
+
+    val customThemesJsonFlow: Flow<String> = ctx.dataStore.data.map { it[K_CUSTOM_THEMES_JSON] ?: "[]" }
+
+    val customThemesFlow: Flow<List<com.zhuolin.yunkai.ui.theme.ThemeSpec>> =
+        customThemesJsonFlow.map { com.zhuolin.yunkai.ui.theme.parseCustomThemesJson(it) }
+
+    suspend fun getCustomThemes(): List<com.zhuolin.yunkai.ui.theme.ThemeSpec> =
+        com.zhuolin.yunkai.ui.theme.parseCustomThemesJson(ctx.dataStore.data.first()[K_CUSTOM_THEMES_JSON] ?: "[]")
+
+    suspend fun setCustomThemes(themes: List<com.zhuolin.yunkai.ui.theme.ThemeSpec>) {
+        val encoded = com.zhuolin.yunkai.ui.theme.encodeCustomThemesJson(
+            themes.take(com.zhuolin.yunkai.ui.theme.MAX_CUSTOM_THEMES),
+        )
+        editStore { p -> p[K_CUSTOM_THEMES_JSON] = encoded }
+    }
+
+    suspend fun updateCustomThemes(
+        transform: (List<com.zhuolin.yunkai.ui.theme.ThemeSpec>) -> List<com.zhuolin.yunkai.ui.theme.ThemeSpec>,
+    ): List<com.zhuolin.yunkai.ui.theme.ThemeSpec> {
+        var result: List<com.zhuolin.yunkai.ui.theme.ThemeSpec> = emptyList()
+        editStore { p ->
+            val current = com.zhuolin.yunkai.ui.theme.parseCustomThemesJson(p[K_CUSTOM_THEMES_JSON] ?: "[]")
+            val updated = transform(current).take(com.zhuolin.yunkai.ui.theme.MAX_CUSTOM_THEMES)
+            p[K_CUSTOM_THEMES_JSON] = com.zhuolin.yunkai.ui.theme.encodeCustomThemesJson(updated)
+            result = updated
+        }
+        return result
+    }
+
+    suspend fun deleteCustomThemeAndFallback(id: String): Boolean {
+        var resetToDefault = false
+        editStore { p ->
+            val current = com.zhuolin.yunkai.ui.theme.parseCustomThemesJson(p[K_CUSTOM_THEMES_JSON] ?: "[]")
+            val remaining = current.filterNot { it.id == id }
+            if (remaining.size != current.size) {
+                p[K_CUSTOM_THEMES_JSON] = com.zhuolin.yunkai.ui.theme.encodeCustomThemesJson(remaining)
+                val active = p[K_ACTIVE_THEME_ID]?.takeIf { it.isNotBlank() }
+                    ?: com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
+                if (active == id) {
+                    p[K_ACTIVE_THEME_ID] = com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
+                    resetToDefault = true
+                }
+            }
+        }
+        return resetToDefault
+    }
+
+    val reduceMotionFlow: Flow<String> = ctx.dataStore.data.map { sanitizeReduceMotion(it[K_REDUCE_MOTION]) }
+
+    suspend fun getReduceMotion(): String = sanitizeReduceMotion(ctx.dataStore.data.first()[K_REDUCE_MOTION])
+
+    suspend fun setReduceMotion(pref: String) {
+        editStore { p -> p[K_REDUCE_MOTION] = sanitizeReduceMotion(pref) }
+    }
+
+    // 面板底色（悬浮面板可读性）：三档 clear / soft（默认）/ solid，写入即生效
     val panelOpacityFlow: Flow<String> = ctx.dataStore.data.map { sanitizePanelOpacity(it[K_PANEL_OPACITY]) }
 
     suspend fun getPanelOpacity(): String = sanitizePanelOpacity(ctx.dataStore.data.first()[K_PANEL_OPACITY])
 
     suspend fun setPanelOpacity(opacity: String) {
         editStore { p -> p[K_PANEL_OPACITY] = sanitizePanelOpacity(opacity) }
-    }
-
-    // 自定义壁纸（file 绝对路径），空串 = 默认壁纸。独立于 AppConfig，与鸿蒙版 ConfigStore.getWallpaper 同语义。
-    val wallpaperFlow: Flow<String> = ctx.dataStore.data.map { it[K_WALLPAPER] ?: "" }
-
-    suspend fun getWallpaper(): String = ctx.dataStore.data.first()[K_WALLPAPER] ?: ""
-
-    suspend fun setWallpaper(path: String) {
-        editStore { p ->
-            if (path.isEmpty()) p.remove(K_WALLPAPER) else p[K_WALLPAPER] = path
-        }
     }
 
     // 忆枢隐私挡位（M1c 设置页三选）：与 themeMode 同理独立于「保存」按钮，选中即生效
@@ -231,9 +275,14 @@ class ConfigStore(
         const val THEME_LIGHT = "light"
         const val THEME_DARK = "dark"
 
-        /** 皮肤：clear=通透（现役玻璃壁纸）| aurora=极光（辉光替代壁纸） */
-        const val SKIN_CLEAR = "clear"
-        const val SKIN_AURORA = "aurora"
+        const val REDUCE_MOTION_SYSTEM = "system"
+        const val REDUCE_MOTION_FULL = "full"
+        const val REDUCE_MOTION_REDUCED = "reduced"
+
+        fun sanitizeReduceMotion(raw: String?): String = when (raw) {
+            REDUCE_MOTION_FULL, REDUCE_MOTION_REDUCED -> raw
+            else -> REDUCE_MOTION_SYSTEM
+        }
 
         /** 忆枢隐私挡位默认值（默认 free 避免偏好误脱敏）。 */
         const val PRIVACY_GEAR_DEFAULT = "free"
@@ -282,9 +331,10 @@ class ConfigStore(
         private val K_AUTO_ROUTE = booleanPreferencesKey("autoRoute")
         private val K_SEARCH_PROVIDER = stringPreferencesKey("searchProvider")
         private val K_SEARCH_KEY = stringPreferencesKey("searchApiKey")
-        private val K_WALLPAPER = stringPreferencesKey("wallpaper")
         private val K_THEME_MODE = stringPreferencesKey("themeMode")
-        private val K_SKIN = stringPreferencesKey("skinId")
+        private val K_ACTIVE_THEME_ID = stringPreferencesKey("activeThemeId")
+        private val K_CUSTOM_THEMES_JSON = stringPreferencesKey("customThemesJson")
+        private val K_REDUCE_MOTION = stringPreferencesKey("reduceMotion")
         private val K_MEMORY_GEAR = stringPreferencesKey("memoryGear")
         private val K_MAX_STEPS = intPreferencesKey("maxSteps")
         private val K_SCREEN_SENSE = booleanPreferencesKey("screenSense")

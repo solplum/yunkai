@@ -1,186 +1,146 @@
 package com.zhuolin.yunkai.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
+import kotlin.math.abs
 
-// 方向 A 通透系玻璃色板：1:1 移植自鸿蒙端 entry/src/main/resources/{base,dark}/element/color.json。
-// mask_* 是壁纸之上的遮罩色（带 alpha），paperBase 是其不透明基色，供需要实底的场景用。
 @Immutable
 data class GlassScheme(
+    val id: String = DEFAULT_THEME_ID,
     val isDark: Boolean,
+    val paperBase: Color,
     val glassBg: Color,
     val glassBgStrong: Color,
+    val glassRail: Color,
     val glassBorder: Color,
+    val glassBorderTop: Color,
+    val glassBorderSubtle: Color,
     val textHi: Color,
     val textMid: Color,
     val textLow: Color,
     val accent: Color,
+    val onAccent: Color,
     val accentSoft: Color,
-    // 用户气泡竖向渐变 top→base（clear 两值同色=实色半透明；aurora 品牌渐变）
     val bubbleUserTop: Color,
     val bubbleUser: Color,
-    val paperBase: Color,
-    val maskVTop: Color,
-    val maskV35: Color,
-    val maskV50: Color,
-    val maskV70: Color,
-    val maskVBot: Color,
-    val maskHEdge: Color,
-    // 极光四团（仅 aurora 皮肤；clear 为空表）。坐标为屏宽/屏高比例，radius 为屏宽比例
-    val glows: List<GlowSpot> = emptyList(),
-    // aurora 上下可读性纱（clear 不用）
-    val auroraVeilTop: Color = Color.Transparent,
-    val auroraVeilBot: Color = Color.Transparent,
+    val onBubbleUser: Color,
+    val codeBg: Color,
+    val codeText: Color,
+    val inlineCodeText: Color,
+    val okAccent: Color,
+    val warnAccent: Color,
+    val errorAccent: Color,
+    val bgLayerKind: String = BG_LAYER_SOLID,
+    val bgLayerSecondary: Color = Color.Transparent,
+    val bgLayerOpacity: Float = 0f,
 )
 
-// 一团极光辉光：中心比例坐标 + 半径（屏宽比例）
-@Immutable
-data class GlowSpot(
-    val xFrac: Float,
-    val yFrac: Float,
-    val radiusFrac: Float,
-    val color: Color,
-)
+const val DEFAULT_THEME_ID = "default"
+const val BG_LAYER_SOLID = "solid"
+const val BG_LAYER_SUBTLE_GRADIENT = "subtle_gradient"
+const val BG_LAYER_AMBIENT_GLOW = "ambient_glow"
 
 val LightGlass = GlassScheme(
+    id = DEFAULT_THEME_ID,
     isDark = false,
-    glassBg = Color(0x8CFFFFFF),
-    glassBgStrong = Color(0xADFFFFFF),
-    glassBorder = Color(0xE6FFFFFF),
-    textHi = Color(0xFF16181D),
-    textMid = Color(0x9E16181D),
-    textLow = Color(0x5C16181D),
-    accent = Color(0xFF0071E3),
-    accentSoft = Color(0x1F0071E3),
-    bubbleUserTop = Color(0x290071E3),
-    bubbleUser = Color(0x290071E3),
-    paperBase = Color(0xFFF9F8F5),
-    maskVTop = Color(0x8CF9F8F5),
-    maskV35 = Color(0x1FF9F8F5),
-    maskV50 = Color(0x0FF9F8F5),
-    maskV70 = Color(0x33F9F8F5),
-    maskVBot = Color(0x99F9F8F5),
-    maskHEdge = Color(0x4DF9F8F5),
+    paperBase = Color(0xFFFAFAFA),
+    glassBg = Color(0xFFFFFFFF),
+    glassBgStrong = Color(0xFFFFFFFF),
+    glassRail = Color(0x1718181B),
+    glassBorder = Color(0x1718181B),
+    glassBorderTop = Color(0x2418181B),
+    glassBorderSubtle = Color(0x0F18181B),
+    textHi = Color(0xFF18181B),
+    textMid = Color(0xFF52525B),
+    textLow = Color(0xFF71717A),
+    accent = Color(0xFF18181B),
+    onAccent = Color(0xFFFAFAFA),
+    accentSoft = Color(0x1218181B),
+    bubbleUserTop = Color(0xFFF1F1F4),
+    bubbleUser = Color(0xFFF1F1F4),
+    onBubbleUser = Color(0xFF18181B),
+    codeBg = Color(0xFF141417),
+    codeText = Color(0xFFF4F4F6),
+    inlineCodeText = Color(0xFF18181B),
+    okAccent = Color(0xFF15803D),
+    warnAccent = Color(0xFFB45309),
+    errorAccent = Color(0xFFDC2626),
 )
 
 val DarkGlass = GlassScheme(
+    id = DEFAULT_THEME_ID,
     isDark = true,
-    glassBg = Color(0x19FFFFFF),
-    glassBgStrong = Color(0x24FFFFFF),
-    glassBorder = Color(0x47FFFFFF),
-    textHi = Color(0xFFF4F4F6),
-    textMid = Color(0x9EF4F4F6),
-    textLow = Color(0x61F4F4F6),
-    accent = Color(0xFF0A84FF),
-    accentSoft = Color(0x380A84FF),
-    bubbleUserTop = Color(0x4D0A84FF),
-    bubbleUser = Color(0x4D0A84FF),
-    paperBase = Color(0xFF1A1820),
-    maskVTop = Color(0x991A1820),
-    maskV35 = Color(0x1A1A1820),
-    maskV50 = Color(0x0D1A1820),
-    maskV70 = Color(0x261A1820),
-    maskVBot = Color(0xB31A1820),
-    maskHEdge = Color(0x4D1A1820),
+    paperBase = Color(0xFF0B0B0D),
+    glassBg = Color(0xFF151518),
+    glassBgStrong = Color(0xFF1E1E22),
+    glassRail = Color(0x1FFAFAFA),
+    glassBorder = Color(0x1AFAFAFA),
+    glassBorderTop = Color(0x29FAFAFA),
+    glassBorderSubtle = Color(0x12FAFAFA),
+    textHi = Color(0xFFFAFAFA),
+    textMid = Color(0xFFA1A1AA),
+    textLow = Color(0xFF8B8B94),
+    accent = Color(0xFFFAFAFA),
+    onAccent = Color(0xFF0B0B0D),
+    accentSoft = Color(0x17FAFAFA),
+    bubbleUserTop = Color(0xFF1C1C21),
+    bubbleUser = Color(0xFF1C1C21),
+    onBubbleUser = Color(0xFFFAFAFA),
+    codeBg = Color(0xFF111114),
+    codeText = Color(0xFFF4F4F6),
+    inlineCodeText = Color(0xFFE4E4E7),
+    okAccent = Color(0xFF34D399),
+    warnAccent = Color(0xFFFBBF24),
+    errorAccent = Color(0xFFF87171),
 )
 
-// 极光系（皮肤二）：设计简报 design-explorations/aurora-brief.md §2，
-// 与鸿蒙端 theme/Schemes.ets AURORA_LIGHT/DARK 逐值对齐
-val LightAurora = GlassScheme(
-    isDark = false,
-    glassBg = Color(0x99FFFFFF),
-    glassBgStrong = Color(0xBDFFFFFF),
-    glassBorder = Color(0xD9FFFFFF),
-    textHi = Color(0xFF1B1F27),
-    textMid = Color(0x941B1F27),
-    textLow = Color(0x5C1B1F27),
-    accent = Color(0xFF4B7BF5),
-    accentSoft = Color(0x1F4B7BF5),
-    bubbleUserTop = Color(0xFF5F8EFF),
-    bubbleUser = Color(0xFF4468E8),
-    paperBase = Color(0xFFF4F5F8),
-    maskVTop = Color(0x4DFFFFFF),
-    maskV35 = Color.Transparent,
-    maskV50 = Color.Transparent,
-    maskV70 = Color.Transparent,
-    maskVBot = Color(0x40FFFFFF),
-    maskHEdge = Color.Transparent,
-    glows = listOf(
-        GlowSpot(0.77f, 0.075f, 0.67f, Color(0xEB70B2FF)),
-        GlowSpot(0.12f, 0.26f, 0.72f, Color(0xCCBCA8FF)),
-        GlowSpot(0.55f, 0.46f, 0.62f, Color(0xB8FFD0AC)),
-        GlowSpot(0.30f, 0.65f, 0.51f, Color(0x4DFFBA9E)),
-    ),
-    auroraVeilTop = Color(0x4DFFFFFF),
-    auroraVeilBot = Color(0x40FFFFFF),
-)
-
-val DarkAurora = GlassScheme(
-    isDark = true,
-    glassBg = Color(0x851C212E),
-    glassBgStrong = Color(0x9E222838),
-    glassBorder = Color(0x1AFFFFFF),
-    textHi = Color(0xFFECEFF5),
-    textMid = Color(0x94ECEFF5),
-    textLow = Color(0x57ECEFF5),
-    accent = Color(0xFF6D96FF),
-    accentSoft = Color(0x1F6D96FF),
-    bubbleUserTop = Color(0xFF5A79DE),
-    bubbleUser = Color(0xFF4860C8),
-    paperBase = Color(0xFF0C0E14),
-    maskVTop = Color(0x1AFFFFFF),
-    maskV35 = Color.Transparent,
-    maskV50 = Color.Transparent,
-    maskV70 = Color.Transparent,
-    maskVBot = Color(0x4D0C0E14),
-    maskHEdge = Color.Transparent,
-    glows = listOf(
-        GlowSpot(0.77f, 0.075f, 0.67f, Color(0x5C6092F0)),
-        GlowSpot(0.12f, 0.26f, 0.72f, Color(0x52987EF0)),
-        GlowSpot(0.55f, 0.46f, 0.62f, Color(0x38EEA47C)),
-        GlowSpot(0.30f, 0.65f, 0.51f, Color(0x2E78C8E6)),
-    ),
-    auroraVeilTop = Color(0x1AFFFFFF),
-    auroraVeilBot = Color(0x4D0C0E14),
-)
-
-// 皮肤常量（与鸿蒙 ThemeMode/Schemes 与 ConfigStore 键值一致）
-const val SKIN_CLEAR = "clear"
-const val SKIN_AURORA = "aurora"
-
-// 面板底色档位（ConfigStore.PANEL_OPACITY_*，默认 soft）→ paperBase 遮罩 alpha。
-// 悬浮面板浮在任意 app 上，深色通透皮肤玻璃只有 14% 白，背景干扰难读（真机 2026-09-25 用户反馈）
 fun panelScrimAlpha(level: String): Float = when (level) {
-    "solid" -> 0.85f
-    "soft" -> 0.5f
+    "solid" -> 0.94f
+    "soft" -> 0.72f
     else -> 0f
 }
 
-// skin × 生效明暗 → scheme 实例（未知 skin 回退 clear）
-fun schemeFor(skin: String, isDark: Boolean): GlassScheme = when {
-    skin == SKIN_AURORA -> if (isDark) DarkAurora else LightAurora
-    else -> if (isDark) DarkGlass else LightGlass
+fun resolveGlassScheme(
+    isDark: Boolean,
+    activeThemeId: String = DEFAULT_THEME_ID,
+    customThemes: List<ThemeSpec> = emptyList(),
+): GlassScheme {
+    if (activeThemeId != DEFAULT_THEME_ID) {
+        val custom = customThemes.firstOrNull { it.id == activeThemeId }
+        if (custom != null) return deriveGlassScheme(custom).scheme
+    }
+    return if (isDark) DarkGlass else LightGlass
 }
 
 val LocalGlassScheme = compositionLocalOf { LightGlass }
 
-// 材质/尺寸常量，对齐鸿蒙 ThemeTokens（Blur 单位 px→Compose 用 dp 近似，见 glassCard 修饰符）
-object GlassTokens {
-    const val BLUR_CARD_DP = 24
-    const val BLUR_DOCK_DP = 28
-    const val R_CARD = 20
-    const val R_BUBBLE = 22
-    const val R_TIGHT = 4
-    const val BORDER_W = 0.5f
-    const val RISE_MS = 700
+// Pure rubber-band over-drag resistance shared with HarmonyOS ThemeTokens.ets
+fun rubberBand(value: Float, min: Float, max: Float, limit: Float = 28f): Float {
+    if (value in min..max) return value
+    val edge = if (value < min) min else max
+    val excess = (value - edge) * 0.35f
+    return edge + excess / (1f + abs(excess) / limit)
+}
 
-    // ===== 动效词汇表（与鸿蒙 ThemeTokens 逐值同步）=====
-    // 全 app 动效只取这三档时长 + 一条曲线：subtle=chip/按压反馈，std=面板/输入坞，
-    // emph=页面级转场/抽屉/拉头。曲线统一 expo-out（与鸿蒙 curves.cubicBezierCurve(0.16,1,0.3,1) 同参）
-    const val MS_SUBTLE = 150
-    const val MS_STD = 220
+object GlassTokens {
+    const val R_CARD = 20
+    const val R_BUBBLE = 20
+    const val R_TIGHT = 5
+    const val BORDER_W = 0.75f
+
+    const val MS_PRESS = 50
+    const val MS_RETURN = 140
+    const val MS_SUBTLE = 140
+    const val MS_STD = 210
     const val MS_EMPH = 260
+    const val MS_SPRING = 360
+
     val EASE = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
+    val EASE_PRESS = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+
+    fun <T> crystalSpring() = spring<T>(dampingRatio = 0.78f, stiffness = 460f)
+    fun <T> fluidSpring() = spring<T>(dampingRatio = 0.74f, stiffness = 340f)
 }

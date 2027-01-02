@@ -5,14 +5,26 @@ package com.zhuolin.yunkai.service.screen
 // 点一下展开回球，向外拖自然拽出成球）。松手近边缘即吸附变月牙；左右两缘。
 // 拖入「底部区域」（屏底 12%，=光带范围）松手 = 单次关闭（球雾化 + sessionHidden 内存标记，重绑/闪断不复活，
 // 重启 app 或重开屏幕感知开关即回来）。TYPE_ACCESSIBILITY_OVERLAY 免悬浮窗授权。
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import androidx.compose.ui.graphics.toArgb
+import com.zhuolin.yunkai.YunkaiApp
+import com.zhuolin.yunkai.store.ConfigStore
+import com.zhuolin.yunkai.ui.theme.resolveGlassScheme
+import com.zhuolin.yunkai.ui.theme.resolveReducedMotion
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @SuppressLint("ClickableViewAccessibility")
@@ -34,6 +46,12 @@ object FloatingBall {
     // 松手判定用 params.y + 偏移换算绝对坐标：updateViewLayout 后立刻 getLocationOnScreen
     // 读到的是上一次 traversal 的帧（滞后 1-2 个触控采样），贴底边界会误判
     private var parentTop = Int.MIN_VALUE
+    private var themeJob: Job? = null
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    @Volatile private var reducedMotion = false
+    @Volatile private var currentAccentArgb = 0xFF18181B.toInt()
+    @Volatile private var currentIsDark = false
+    @Volatile private var currentSurfaceArgb = 0xFFFFFFFF.toInt()
 
     val isSessionHidden: Boolean get() = sessionHidden
     fun clearSessionHidden() { sessionHidden = false }
@@ -66,7 +84,12 @@ object FloatingBall {
 
         fun animateX(to: Int) {
             anim?.cancel()
-            anim = android.animation.ValueAnimator.ofInt(params.x, to).apply {
+            if (reducedMotion) {
+                params.x = to
+                safeUpdate()
+                return
+            }
+            anim = ValueAnimator.ofInt(params.x, to).apply {
                 duration = 220
                 interpolator = DecelerateInterpolator()
                 addUpdateListener {
@@ -93,14 +116,14 @@ object FloatingBall {
         }
 
         fun dismissDownward() {
-            // 云散雾化（2026-10-07 定案：云散 · 轻快利落）：特效窗先同步落窗（首帧=球复刻，无闪烁），
-            // 球窗随即撤下换场；sessionHidden 即刻生效，语义不变（重绑/闪断不复活，重启/重开开关恢复）
             val fxX = params.x
             val fxY = params.y
             val fxSize = params.width
             sessionHidden = true
-            BottomGlow.release(true)   // 光带随雾化慢收
-            CloudDissolve.show(host, fxX, fxY, fxSize)
+            BottomGlow.release(true, reducedMotion)
+            if (!reducedMotion) {
+                CloudDissolve.show(host, fxX, fxY, fxSize, currentIsDark, currentSurfaceArgb, currentAccentArgb)
+            }
             remove(fromDismiss = true)
         }
 
@@ -127,7 +150,7 @@ object FloatingBall {
                         moved = false
                         ball.animate().cancel()
                         ball.alpha = 1f
-                        BottomGlow.release(false)
+                        BottomGlow.release(false, reducedMotion)
                     }
                 }
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
@@ -161,16 +184,16 @@ object FloatingBall {
                         val bottomAbs = parentTop + params.y + params.height
                         // 底缘光带（瞬态窗，全宽柔光带定案）：拖拽即亮、球越近越亮，松手收场——
                         // 回答「怎么知道该放底部」：底部自身要有存在感，但不画常驻目标物
-                        BottomGlow.show(host)
+                        BottomGlow.show(host, currentAccentArgb, currentIsDark, reducedMotion)
                         BottomGlow.setLevel(bottomAbs / screenH.toFloat())
-                        // 临界区暗示（一次性）：球底沿进入底部区域（=光带范围）→ 球身呼吸一次 + 轻震动，
-                        // 语义=「现在松手就会关」；不画任何目标物（用户拍板口径）
                         if (!cueFired && bottomAbs >= screenH - (screenH * BottomGlow.ZONE_FRACTION).toInt()) {
                             cueFired = true
                             ball.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                            ball.animate().alpha(0.65f).setDuration(140L).withEndAction {
-                                if (ballView === ball) ball.animate().alpha(1f).setDuration(160L).start()
-                            }.start()
+                            if (!reducedMotion) {
+                                ball.animate().alpha(0.65f).setDuration(140L).withEndAction {
+                                    if (ballView === ball) ball.animate().alpha(1f).setDuration(160L).start()
+                                }.start()
+                            }
                         }
                     }
                     if (isUp) {
@@ -184,7 +207,7 @@ object FloatingBall {
                             moved && bottomAbs >= screenH - (screenH * BottomGlow.ZONE_FRACTION).toInt() -> dismissDownward()
                             !moved && docked -> expand()
                             !moved -> onBallTap()
-                            else -> { BottomGlow.release(false); dock(if (params.x + params.width / 2 < screenW / 2) -1 else 1) }
+                            else -> { BottomGlow.release(false, reducedMotion); dock(if (params.x + params.width / 2 < screenW / 2) -1 else 1) }
                         }
                     }
                 }
@@ -203,12 +226,43 @@ object FloatingBall {
             windowManager.addView(ball, params)
             ballView = ball
             wm = windowManager
+            val app = (context.applicationContext as? YunkaiApp)
+            if (app != null) {
+                themeJob?.cancel()
+                themeJob = uiScope.launch {
+                    val store = app.configStore
+                    combine(
+                        store.themeModeFlow,
+                        store.activeThemeIdFlow,
+                        store.customThemesFlow,
+                        store.reduceMotionFlow,
+                    ) { mode, activeId, customs, rmPref ->
+                        val sysDark = (host.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+                        val dark = when (mode) {
+                            ConfigStore.THEME_DARK -> true
+                            ConfigStore.THEME_LIGHT -> false
+                            else -> sysDark
+                        }
+                        val scheme = resolveGlassScheme(dark, activeId, customs)
+                        val animOn = runCatching { ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
+                        Pair(scheme, resolveReducedMotion(rmPref, animOn))
+                    }.collect { (scheme, rm) ->
+                        reducedMotion = rm
+                        currentIsDark = scheme.isDark
+                        currentSurfaceArgb = scheme.glassBgStrong.toArgb()
+                        currentAccentArgb = scheme.accent.toArgb()
+                        ball.applyTheme(scheme.isDark, currentSurfaceArgb, scheme.textMid.toArgb(), currentAccentArgb)
+                    }
+                }
+            }
         } catch (e: Exception) {
             android.util.Log.w("yunkai", "FloatingBall.show addView failed: ${e.message}")
         }
     }
 
     fun remove(fromDismiss: Boolean = false) {
+        themeJob?.cancel()
+        themeJob = null
         try { ballView?.let { wm?.removeView(it) } } catch (e: Exception) {}
         ballView = null
         wm = null

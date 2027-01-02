@@ -1,9 +1,10 @@
-import { SkinScheme } from '../../theme/Schemes';
+import { SkinScheme, ARCHITECTURAL_LIGHT } from '../../theme/Schemes';
 import { ThemeTokens } from '../../theme/ThemeTokens';
+import { LeafTabOption, LeafTabs } from './ControlWidgets';
 
 @Component
 export struct ScreenAndImeCard {
-  @Prop scheme: SkinScheme;
+  @Prop scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @Link imeSecurityMode: string;
   @Link hdcDirectEndpoint: string;
   @Prop directProbeStatus: string = '';
@@ -17,44 +18,27 @@ export struct ScreenAndImeCard {
   onAutoSave: () => void = () => {};
   onResolveUnknownLocks: () => void = () => {};
 
+  private imeTabs(): LeafTabOption[] {
+    return [
+      new LeafTabOption('BASIC', '基础 BASIC'),
+      new LeafTabOption('FULL', '完整 FULL')
+    ];
+  }
+
   build() {
     Column({ space: 10 }) {
       Text('屏幕感知与云开输入法').fontSize(16).fontColor(this.scheme.textMid).width('100%')
 
-      Row({ space: 8 }) {
-        Text('输入法安全模式').fontSize(15).fontColor(this.scheme.textHi)
-        Blank()
-        Button('基础 BASIC')
-          .fontSize(12)
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .fontColor(this.imeSecurityMode !== 'FULL' ? this.scheme.accent : this.scheme.textHi)
-          .backgroundColor(this.imeSecurityMode !== 'FULL' ? this.scheme.glassBgStrong : this.scheme.glassBg)
-          .borderRadius(15)
-          .border({
-            width: ThemeTokens.BORDER_W,
-            color: this.imeSecurityMode !== 'FULL' ? this.scheme.accent : this.scheme.glassBorder
-          })
-          .onClick(() => { this.onSelectMode('BASIC'); })
-
-        Button('完整 FULL')
-          .fontSize(12)
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .fontColor(this.imeSecurityMode === 'FULL' ? this.scheme.accent : this.scheme.textHi)
-          .backgroundColor(this.imeSecurityMode === 'FULL' ? this.scheme.glassBgStrong : this.scheme.glassBg)
-          .borderRadius(15)
-          .border({
-            width: ThemeTokens.BORDER_W,
-            color: this.imeSecurityMode === 'FULL' ? this.scheme.accent : this.scheme.glassBorder
-          })
-          .onClick(() => { this.onSelectMode('FULL'); })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
+      Text('输入法安全模式').fontSize(14).fontColor(this.scheme.textHi).width('100%')
+      LeafTabs({
+        options: this.imeTabs(),
+        selected: this.imeSecurityMode === 'FULL' ? 'FULL' : 'BASIC',
+        onSelect: (val: string): void => { this.onSelectMode(val); }
+      })
 
       Text('基础模式仅响应按键与顶栏唤起，禁止后台自动输入；完整模式允许在非密码/非验证码框内免剪贴板写入中文、Emoji 与多行文本。')
         .fontSize(11.5)
+        .lineHeight(17)
         .fontColor(this.scheme.textLow)
         .width('100%')
 
@@ -67,6 +51,7 @@ export struct ScreenAndImeCard {
           .fontColor(this.scheme.textHi)
           .placeholderColor(this.scheme.textLow)
           .borderRadius(12)
+          .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
           .onChange((v: string) => { this.hdcDirectEndpoint = v; this.onAutoSave(); })
 
         Button(this.directProbing ? '连接中…' : '测试直连')
@@ -86,12 +71,13 @@ export struct ScreenAndImeCard {
       if (this.directProbeStatus !== '') {
         Text(this.directProbeStatus)
           .fontSize(11.5)
-          .fontColor(this.directProbeStatus.startsWith('直连就绪') ? this.scheme.accent : '#FF9F0A')
+          .fontColor(this.directProbeStatus.startsWith('直连就绪') ? this.scheme.okAccent : this.scheme.warnAccent)
           .width('100%')
       }
 
       Text('开启系统无线调试后填入端口即可脱离电脑执行读屏与点击；首次连接请在系统弹窗点击「始终信任」。私钥经 HUKS AES-GCM 加密存储。')
         .fontSize(11.5)
+        .lineHeight(17)
         .fontColor(this.scheme.textLow)
         .width('100%')
 
@@ -103,6 +89,7 @@ export struct ScreenAndImeCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.relayUrl = v; this.onAutoSave(); })
 
       Text('HDC Companion 密钥').fontSize(14).fontColor(this.scheme.textHi).width('100%')
@@ -113,6 +100,7 @@ export struct ScreenAndImeCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.relayToken = v; this.onAutoSave(); })
 
       Text('敏感应用包名黑名单（逗号分隔）').fontSize(14).fontColor(this.scheme.textHi).width('100%')
@@ -123,13 +111,14 @@ export struct ScreenAndImeCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.screenBlacklistRaw = v; this.onAutoSave(); })
 
       if (this.unknownLockCount > 0) {
         Row({ space: 8 }) {
           Text(`检测到 ${this.unknownLockCount} 条未确定写状态锁定`)
             .fontSize(12.5)
-            .fontColor('#FF9F0A')
+            .fontColor(this.scheme.warnAccent)
           Blank()
           Button('人工核销解锁')
             .fontSize(12)
@@ -147,6 +136,7 @@ export struct ScreenAndImeCard {
 
       Text('当前为全自动自主执行模式：默认放开应用读取、输入与跨应用执行，无敏感页中断与崩溃锁死；仅纯黑空帧跳过本地 OCR。')
         .fontSize(11.5)
+        .lineHeight(17)
         .fontColor(this.scheme.textLow)
         .width('100%')
     }
@@ -155,8 +145,16 @@ export struct ScreenAndImeCard {
     .borderRadius(ThemeTokens.R_CARD)
     .backgroundColor(this.scheme.glassBg)
     .backdropBlur(ThemeTokens.BLUR_CARD)
-    .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-    .shadow({ radius: 28, color: '#40000000', offsetY: 8 })
+    .border({
+      width: ThemeTokens.BORDER_W,
+      color: {
+        top: this.scheme.glassBorderTop,
+        left: this.scheme.glassBorder,
+        right: this.scheme.glassBorder,
+        bottom: this.scheme.glassBorderSubtle
+      }
+    })
+    .shadow({ radius: 22, color: '#1F000000', offsetY: 6 })
     .width('100%')
   }
 }

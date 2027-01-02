@@ -9,6 +9,8 @@ import {
   ImeBridge
 } from '../ime/ImeBridge';
 import { ImeTextInjector } from '../ime/ImeTextInjector';
+import { SkinScheme, ARCHITECTURAL_LIGHT } from '../theme/Schemes';
+import { ThemeTokens } from '../theme/ThemeTokens';
 
 const KEY_BAR_ROWS: string[][] = [
   ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
@@ -16,6 +18,39 @@ const KEY_BAR_ROWS: string[][] = [
   ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
   ['z', 'x', 'c', 'v', 'b', 'n', 'm', '，', '。']
 ];
+
+@Component
+struct KeyCapButton {
+  @Prop label: string = '';
+  @Prop heightVp: number = 34;
+  @Prop fontSizeVp: number = 14;
+  @Prop bgHex: string = '#FFFFFF';
+  @Prop fgHex: string = '#18181B';
+  @Prop borderHex: string = '#1718181B';
+  @StorageProp('reducedMotionActive') reducedMotionActive: boolean = false;
+  @State private pressed: boolean = false;
+  onPress: () => void = (): void => {};
+
+  build() {
+    Button(this.label)
+      .width('100%')
+      .height(this.heightVp)
+      .fontSize(this.fontSizeVp)
+      .fontFamily(ThemeTokens.FONT_SORA)
+      .fontColor(this.fgHex)
+      .backgroundColor(this.bgHex)
+      .borderRadius(7)
+      .border({ width: ThemeTokens.BORDER_W, color: this.borderHex })
+      .padding(0)
+      .scale({ x: this.pressed ? 0.94 : 1, y: this.pressed ? 0.94 : 1 })
+      .animation(this.reducedMotionActive ? { duration: 0 } : { duration: ThemeTokens.MS_PRESS, curve: ThemeTokens.EASE_PRESS })
+      .onTouch((ev: TouchEvent) => {
+        if (this.reducedMotionActive) { return; }
+        this.pressed = (ev.type === TouchType.Down);
+      })
+      .onClick(() => { this.onPress(); })
+  }
+}
 
 @Entry
 @Component
@@ -25,6 +60,8 @@ struct YunkaiKeyboard {
   @StorageProp(IME_STORAGE_SENSITIVE) sensitiveField: boolean = false;
   @StorageProp(IME_STORAGE_ATTACHED) attached: boolean = false;
   @StorageProp(IME_STORAGE_EPOCH) editorEpoch: number = 0;
+  @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
+  @StorageProp('reducedMotionActive') reducedMotionActive: boolean = false;
   @State launchStatus: string = '';
 
   private readonly userInjector: ImeTextInjector = new ImeTextInjector(ImeBridge.shared, true);
@@ -71,40 +108,46 @@ struct YunkaiKeyboard {
         Text('云开 IME')
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
-          .fontColor('#1C2430')
+          .fontFamily(ThemeTokens.FONT_SORA)
+          .fontColor(this.scheme.textHi)
         Text(this.imeMode === 'FULL' ? 'FULL' : 'BASIC')
           .fontSize(11)
-          .fontColor(this.imeMode === 'FULL' ? '#0F766E' : '#334155')
-          .backgroundColor('#E2E8F0')
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.imeMode === 'FULL' ? this.scheme.okAccent : this.scheme.textMid)
+          .backgroundColor(this.scheme.glassRail)
           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
           .borderRadius(8)
         if (this.sensitiveField) {
           Text('密码/验证码盾: 禁自动注入')
             .fontSize(11)
-            .fontColor('#B91C1C')
-            .backgroundColor('#FEE2E2')
+            .fontColor(this.scheme.errorAccent)
+            .backgroundColor(this.scheme.accentSoft)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(8)
         } else if (this.launchStatus !== '') {
           Text(this.launchStatus)
             .fontSize(10.5)
-            .fontColor('#B45309')
+            .fontColor(this.scheme.warnAccent)
         }
         Blank()
         if (this.systemImeMode === 'FULL') {
           Button('唤起云开')
             .height(26)
             .fontSize(11)
-            .backgroundColor('#2563EB')
-            .fontColor('#FFFFFF')
+            .fontFamily(ThemeTokens.FONT_SORA)
+            .backgroundColor(this.scheme.accent)
+            .fontColor(this.scheme.onAccent)
+            .borderRadius(13)
             .padding({ left: 10, right: 10 })
             .onClick(() => { this.openMainApp(); })
         }
         Button('收起')
           .height(26)
           .fontSize(11)
-          .backgroundColor('#CBD5E1')
-          .fontColor('#0F172A')
+          .fontFamily(ThemeTokens.FONT_SORA)
+          .backgroundColor(this.scheme.glassRail)
+          .fontColor(this.scheme.textHi)
+          .borderRadius(13)
           .padding({ left: 8, right: 8 })
           .onClick(() => { ImeBridge.shared.hidePanel(); })
       }
@@ -114,49 +157,69 @@ struct YunkaiKeyboard {
       ForEach(KEY_BAR_ROWS, (row: string[]) => {
         Row({ space: 4 }) {
           ForEach(row, (k: string) => {
-            Button(k)
-              .layoutWeight(1)
-              .height(34)
-              .fontSize(14)
-              .fontColor('#0F172A')
-              .backgroundColor('#FFFFFF')
-              .borderRadius(6)
-              .padding(0)
-              .onClick(() => { this.tapKey(k); })
-          })
+            Row() {
+              KeyCapButton({
+                label: k,
+                heightVp: 34,
+                fontSizeVp: 14,
+                bgHex: this.scheme.glassBg,
+                fgHex: this.scheme.textHi,
+                borderHex: this.scheme.glassBorderSubtle,
+                onPress: (): void => { this.tapKey(k); }
+              })
+            }
+            .layoutWeight(1)
+          }, (k: string) => k)
         }
         .width('100%')
         .padding({ left: 6, right: 6 })
-      })
+      }, (row: string[], idx: number) => `kr_${idx}`)
 
       Row({ space: 6 }) {
-        Button('退格')
-          .layoutWeight(1)
-          .height(34)
-          .fontSize(12)
-          .fontColor('#0F172A')
-          .backgroundColor('#E2E8F0')
-          .onClick(() => { this.tapBackspace(); })
-        Button('空格')
-          .layoutWeight(3)
-          .height(34)
-          .fontSize(12)
-          .fontColor('#0F172A')
-          .backgroundColor('#FFFFFF')
-          .onClick(() => { this.tapKey(' '); })
-        Button('回车')
-          .layoutWeight(1.5)
-          .height(34)
-          .fontSize(12)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#2563EB')
-          .onClick(() => { this.tapEnter(); })
+        Row() {
+          KeyCapButton({
+            label: '退格',
+            heightVp: 34,
+            fontSizeVp: 12,
+            bgHex: this.scheme.glassRail,
+            fgHex: this.scheme.textHi,
+            borderHex: this.scheme.glassBorderSubtle,
+            onPress: (): void => { this.tapBackspace(); }
+          })
+        }
+        .layoutWeight(1)
+
+        Row() {
+          KeyCapButton({
+            label: '空格',
+            heightVp: 34,
+            fontSizeVp: 12,
+            bgHex: this.scheme.glassBg,
+            fgHex: this.scheme.textHi,
+            borderHex: this.scheme.glassBorderSubtle,
+            onPress: (): void => { this.tapKey(' '); }
+          })
+        }
+        .layoutWeight(3)
+
+        Row() {
+          KeyCapButton({
+            label: '回车',
+            heightVp: 34,
+            fontSizeVp: 12,
+            bgHex: this.scheme.accent,
+            fgHex: this.scheme.onAccent,
+            borderHex: this.scheme.accent,
+            onPress: (): void => { this.tapEnter(); }
+          })
+        }
+        .layoutWeight(1.5)
       }
       .width('100%')
       .padding({ left: 6, right: 6, bottom: 8 })
     }
     .width('100%')
     .height('100%')
-    .backgroundColor('#F1F5F9')
+    .backgroundColor(this.scheme.paperBase)
   }
 }

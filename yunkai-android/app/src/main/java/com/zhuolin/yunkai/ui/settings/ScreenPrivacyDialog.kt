@@ -74,7 +74,8 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("屏蔽应用管理", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TextDark) },
+        containerColor = glass.glassBgStrong,
+        title = { Text("屏蔽应用管理", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = glass.textHi) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -94,7 +95,7 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
                                 Text(appLabel(context, pkg), fontSize = 14.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(pkg, fontSize = 10.5.sp, color = TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("移除", fontSize = 12.sp, color = WarmOrange, modifier = Modifier.clickable {
+                            Text("移除", fontSize = 12.sp, color = glass.errorAccent, modifier = Modifier.clickable {
                                 // 写入挂 appScope（门0 W-B3 收口）：对话框秒关不再丢写入；reload 为快照态可跨线程写
                                 app?.appScope?.launch { app?.configStore?.removeUserBlacklist(pkg); reload++ }
                             })
@@ -183,7 +184,7 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
                                 Text(appLabel(context, pkg), fontSize = 13.sp, color = TextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(pkg, fontSize = 10.sp, color = TextFaint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("移除", fontSize = 12.sp, color = WarmOrange, modifier = Modifier.clickable {
+                            Text("移除", fontSize = 12.sp, color = glass.errorAccent, modifier = Modifier.clickable {
                                 app?.appScope?.launch { app?.configStore?.removeVisionLearnedPkg(pkg); reload++ }
                             })
                         }
@@ -191,7 +192,7 @@ internal fun ScreenPrivacyDialog(glass: GlassScheme, onClose: () -> Unit) {
                     Text(
                         if (confirmClear) "再点一次确认清空" else "清空学习记录",
                         fontSize = 12.sp,
-                        color = if (confirmClear) WarmOrange else glass.accent,
+                        color = if (confirmClear) glass.errorAccent else glass.accent,
                         modifier = Modifier.clickable {
                             if (!confirmClear) {
                                 confirmClear = true

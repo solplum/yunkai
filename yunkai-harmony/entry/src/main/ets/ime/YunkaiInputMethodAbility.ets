@@ -1,5 +1,5 @@
 import { Want } from '@kit.AbilityKit';
-import { display } from '@kit.ArkUI';
+import { display, font } from '@kit.ArkUI';
 import { InputMethodExtensionAbility, inputMethodEngine } from '@kit.IMEKit';
 import { ConfigStore } from '../store/ConfigStore';
 import { ImeBridge, ImeClientAdapter } from './ImeBridge';
@@ -40,6 +40,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
   private panel: inputMethodEngine.Panel | null = null;
   private destroyed: boolean = false;
   private modeReadSeq: number = 0;
+  private appearanceReadSeq: number = 0;
 
   private readonly onInputStart = (
     kbController: inputMethodEngine.KeyboardController,
@@ -54,6 +55,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
 
   private readonly onKeyboardShow = (): void => {
     this.syncSecurityModesAsync();
+    this.syncAppearanceAsync();
   };
 
   private readonly onKeyboardHide = (): void => {};
@@ -98,8 +100,26 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
     }
   }
 
+  private async syncAppearanceAsync(): Promise<void> {
+    const readSeq = ++this.appearanceReadSeq;
+    try {
+      const scheme = await ConfigStore.syncAppearanceForExtensionFresh(this.context);
+      if (this.destroyed || readSeq !== this.appearanceReadSeq) {
+        return;
+      }
+      AppStorage.setOrCreate('scheme', scheme);
+    } catch (_e) {
+      // Extension falls back to default architectural scheme on read error.
+    }
+  }
+
   onCreate(_want: Want): void {
     this.destroyed = false;
+    try {
+      font.registerFont({ familyName: 'Sora', familySrc: $rawfile('fonts/Sora.ttf') });
+    } catch (_e) {
+      // Font registration is optional in extension process.
+    }
     ImeBridge.shared.guard.registerSensitivePatterns([
       inputMethodEngine.PATTERN_PASSWORD,
       inputMethodEngine.PATTERN_PASSWORD_SCREEN_LOCK,
@@ -112,6 +132,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
     this.delegate = inputMethodEngine.getKeyboardDelegate();
 
     this.syncSecurityModesAsync();
+    this.syncAppearanceAsync();
 
     this.ability.on('inputStart', this.onInputStart);
     this.ability.on('inputStop', this.onInputStop);
@@ -130,6 +151,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
     // Synchronously invalidate previous binding BEFORE awaiting IPC/Preferences.
     const seq = ImeBridge.shared.beginBindingSequence();
     await this.syncSecurityModesAsync();
+    this.syncAppearanceAsync();
     if (this.destroyed || seq !== ImeBridge.shared.getBindingSeq()) {
       return;
     }
@@ -196,6 +218,7 @@ export default class YunkaiInputMethodAbility extends InputMethodExtensionAbilit
   onDestroy(): void {
     this.destroyed = true;
     this.modeReadSeq++;
+    this.appearanceReadSeq++;
     if (this.ability !== null) {
       this.ability.off('inputStart', this.onInputStart);
       this.ability.off('inputStop', this.onInputStop);
