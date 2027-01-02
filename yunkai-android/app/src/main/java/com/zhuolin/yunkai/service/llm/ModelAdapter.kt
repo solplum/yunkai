@@ -127,18 +127,23 @@ private fun isValidJsonNumber(s: String): Boolean {
     return i == n
 }
 
-// Fast JSON string value extractor for simple streaming text deltas (returns null on complex/escaped edge cases to fall back cleanly).
-internal fun extractFastJsonString(payload: String, fieldMarker: String, fromIndex: Int = 0): String? {
+// Fast JSON string value extractor bounded strictly inside [fromIndex, toIndex) so it cannot leak across objects.
+internal fun extractFastJsonString(
+    payload: String,
+    fieldMarker: String,
+    fromIndex: Int = 0,
+    toIndex: Int = payload.length,
+): String? {
+    val limit = minOf(toIndex, payload.length)
     val idx = payload.indexOf(fieldMarker, fromIndex)
-    if (idx < 0) return null
+    if (idx < 0 || idx + fieldMarker.length > limit) return null
     var i = idx + fieldMarker.length
-    val n = payload.length
-    while (i < n && (payload[i] == ' ' || payload[i] == '\t' || payload[i] == '\r' || payload[i] == '\n')) i++
-    if (i >= n || payload[i] != '"') return null
+    while (i < limit && (payload[i] == ' ' || payload[i] == '\t' || payload[i] == '\r' || payload[i] == '\n')) i++
+    if (i >= limit || payload[i] != '"') return null
     i++
     val start = i
     var hasEscape = false
-    while (i < n) {
+    while (i < limit) {
         val c = payload[i]
         if (c == '"') {
             return if (!hasEscape) payload.substring(start, i) else unescapeJsonSlice(payload, start, i)
@@ -152,6 +157,47 @@ internal fun extractFastJsonString(payload: String, fieldMarker: String, fromInd
         i++
     }
     return null
+}
+
+// Finds the matching closing '}' for a '{' at openBraceIdx, respecting strings and escapes.
+internal fun findObjectClose(s: String, openBraceIdx: Int): Int {
+    val n = s.length
+    if (openBraceIdx < 0 || openBraceIdx >= n || s[openBraceIdx] != '{') return -1
+    var depth = 0
+    var inStr = false
+    var i = openBraceIdx
+    while (i < n) {
+        val c = s[i]
+        if (inStr) {
+            if (c == '\\') {
+                i += 2
+                continue
+            }
+            if (c == '"') inStr = false
+        } else {
+            if (c == '"') inStr = true
+            else if (c == '{') depth++
+            else if (c == '}') {
+                depth--
+                if (depth == 0) return i
+            }
+        }
+        i++
+    }
+    return -1
+}
+
+// Extracts a direct string field inside the object following objectMarker (e.g. "delta":{...}).
+internal fun extractFastFieldInObject(payload: String, objectMarker: String, fieldMarker: String): String? {
+    val objKeyIdx = payload.indexOf(objectMarker)
+    if (objKeyIdx < 0) return null
+    var brace = objKeyIdx + objectMarker.length
+    val n = payload.length
+    while (brace < n && (payload[brace] == ' ' || payload[brace] == '\t' || payload[brace] == '\r' || payload[brace] == '\n')) brace++
+    if (brace >= n || payload[brace] != '{') return null
+    val closeIdx = findObjectClose(payload, brace)
+    if (closeIdx < 0) return null
+    return extractFastJsonString(payload, fieldMarker, brace + 1, closeIdx)
 }
 
 private fun unescapeJsonSlice(s: String, start: Int, end: Int): String? {

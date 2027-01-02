@@ -26,30 +26,25 @@ object HtmlExtractor {
         while (i < n && sb.length < MAX_OUT_LEN) {
             val c = html[i]
             if (c == '<') {
-                // Fast check for <style...> / <script...> blocks.
-                if (matchesTagStart(html, i, "style")) {
-                    val closeIdx = html.indexOf("</style", i + 6, ignoreCase = true)
-                    if (closeIdx >= 0) {
-                        val endGt = html.indexOf('>', closeIdx + 7)
-                        if (endGt >= 0) {
-                            i = endGt + 1
-                            if (sb.isNotEmpty()) needSpace = true
-                            continue
-                        }
-                    }
-                } else if (matchesTagStart(html, i, "script")) {
-                    val closeIdx = html.indexOf("</script", i + 7, ignoreCase = true)
-                    if (closeIdx >= 0) {
-                        val endGt = html.indexOf('>', closeIdx + 8)
-                        if (endGt >= 0) {
-                            i = endGt + 1
-                            if (sb.isNotEmpty()) needSpace = true
-                            continue
-                        }
-                    }
-                }
                 val gt = html.indexOf('>', i + 1)
                 if (gt > i) {
+                    if (!isSelfClosingTag(html, gt)) {
+                        if (matchesTagStart(html, i, "style")) {
+                            val skipEnd = findClosingTagEnd(html, gt + 1, "</style")
+                            if (skipEnd > 0) {
+                                i = skipEnd
+                                if (sb.isNotEmpty()) needSpace = true
+                                continue
+                            }
+                        } else if (matchesTagStart(html, i, "script")) {
+                            val skipEnd = findClosingTagEnd(html, gt + 1, "</script")
+                            if (skipEnd > 0) {
+                                i = skipEnd
+                                if (sb.isNotEmpty()) needSpace = true
+                                continue
+                            }
+                        }
+                    }
                     i = gt + 1
                     if (sb.isNotEmpty()) needSpace = true
                     continue
@@ -71,6 +66,29 @@ object HtmlExtractor {
             }
         }
         return sb.toString()
+    }
+
+    private fun findClosingTagEnd(html: String, from: Int, closePrefix: String): Int {
+        val n = html.length
+        val cLen = closePrefix.length
+        var idx = from
+        while (idx + cLen < n) {
+            val closeIdx = html.indexOf(closePrefix, idx, ignoreCase = true)
+            if (closeIdx < 0 || closeIdx + cLen >= n) return -1
+            val after = html[closeIdx + cLen]
+            if (after == '>' || after == '/' || after.isWhitespace()) {
+                val endGt = html.indexOf('>', closeIdx + cLen)
+                return if (endGt >= 0) endGt + 1 else -1
+            }
+            idx = closeIdx + cLen
+        }
+        return -1
+    }
+
+    private fun isSelfClosingTag(html: String, gt: Int): Boolean {
+        var j = gt - 1
+        while (j >= 0 && html[j].isWhitespace()) j--
+        return j >= 0 && html[j] == '/'
     }
 
     private fun matchesTagStart(html: String, pos: Int, tag: String): Boolean {

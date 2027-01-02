@@ -212,11 +212,15 @@ class SearchClient(private val cfg: AppConfig) {
                         rem >= 4 && s[i + 1] == '#' -> {
                             var j = i + 2
                             var code = 0
+                            var overflow = false
                             while (j < n && s[j] in '0'..'9') {
-                                code = code * 10 + (s[j] - '0')
+                                if (!overflow) {
+                                    val next = code * 10L + (s[j] - '0')
+                                    if (next > 0xFFFFL) overflow = true else code = next.toInt()
+                                }
                                 j++
                             }
-                            if (j > i + 2 && j < n && s[j] == ';') {
+                            if (!overflow && j > i + 2 && j < n && s[j] == ';') {
                                 sb.append(code.toChar())
                                 i = j + 1
                             } else {

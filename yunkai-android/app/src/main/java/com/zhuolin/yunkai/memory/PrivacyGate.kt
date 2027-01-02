@@ -100,14 +100,16 @@ object PrivacyGate {
     }
 
     // Returns match end (exclusive) for secretPattern starting at pos, or -1.
+    // Scans rightmost delimiter first so greedy [^\n]{0,20} matches spec regex semantics.
     private fun matchSecretAt(text: String, pos: Int): Int {
         val kwEnd = matchSecretKeyword(text, pos)
         if (kwEnd < 0) return -1
         val n = text.length
         val maxGapEnd = minOf(n, kwEnd + 21) // up to 20 non-\n chars before delimiter
-        for (p in kwEnd until maxGapEnd) {
-            val ch = text[p]
-            if (isSecretDelim(ch)) {
+        var gapEnd = kwEnd
+        while (gapEnd < maxGapEnd && text[gapEnd] != '\n') gapEnd++
+        for (p in gapEnd - 1 downTo kwEnd) {
+            if (isSecretDelim(text[p])) {
                 var q = p + 1
                 while (q < n && isAsciiSpace(text[q])) q++
                 if (q < n) {
@@ -115,9 +117,7 @@ object PrivacyGate {
                     while (end < n && !isAsciiSpace(text[end])) end++
                     return end
                 }
-                return -1
             }
-            if (ch == '\n') break
         }
         return -1
     }

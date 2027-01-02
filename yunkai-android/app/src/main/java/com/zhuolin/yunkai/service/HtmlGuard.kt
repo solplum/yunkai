@@ -94,7 +94,7 @@ object HtmlGuard {
                         else if (asciiMatchAt(t, i + 1, "html")) flags = flags or F_HTML
                     }
                 }
-            } else if ((c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000C') && i + 3 < n) {
+            } else if ((c == ' ' || c in '\t'..'\r') && i + 3 < n) {
                 val c1 = lowerAscii(t[i + 1])
                 val c2 = lowerAscii(t[i + 2])
                 if ((flags and F_ON) == 0 && c1 == 'o' && c2 == 'n') {
@@ -102,7 +102,7 @@ object HtmlGuard {
                     if (c3 in 'a'..'z' || c3 in 'A'..'Z') {
                         var j = i + 4
                         while (j < n && (t[j] in 'a'..'z' || t[j] in 'A'..'Z')) j++
-                        while (j < n && (t[j] == ' ' || t[j] == '\t' || t[j] == '\n' || t[j] == '\r')) j++
+                        while (j < n && (t[j] == ' ' || t[j] in '\t'..'\r')) j++
                         if (j < n && t[j] == '=') flags = flags or F_ON
                     }
                 }
@@ -161,6 +161,10 @@ object HtmlGuard {
         }
         if ((flags and F_BASE) != 0) {
             t = BASE_TAG_RE.replace(t, "")
+        }
+        val strippedBlock = (flags and (F_SCRIPT or F_IFRAME or F_OBJECT)) != 0
+        if (strippedBlock) {
+            flags = scanFlags(t)
         }
         if ((flags and F_VIEWPORT) == 0) {
             if ((flags and F_HEAD) != 0) {

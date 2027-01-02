@@ -63,15 +63,12 @@ object OpenAiAdapter : ModelAdapter {
             val payload = source.readSseData()
                 ?: throw IOException("流式响应中断（未收到结束标记，内容可能不完整）")
             if (payload == "[DONE]") break
-            // Fast path for pure content deltas: skip full JSON AST + literal validation walk.
+            // Fast path for pure content deltas: strictly bounded to choices[0].delta object.
             if (!payload.contains("\"tool_calls\"") && !payload.contains("\"reasoning") && !payload.contains("\"error\"")) {
-                val deltaIdx = payload.indexOf("\"delta\":")
-                if (deltaIdx >= 0) {
-                    val fastText = extractFastJsonString(payload, "\"content\":", deltaIdx + 8)
-                    if (fastText != null) {
-                        output.text(fastText)
-                        continue
-                    }
+                val fastText = extractFastFieldInObject(payload, "\"delta\":", "\"content\":")
+                if (fastText != null) {
+                    output.text(fastText)
+                    continue
                 }
             }
             val delta = firstChoice(payload)?.obj("delta") ?: continue
