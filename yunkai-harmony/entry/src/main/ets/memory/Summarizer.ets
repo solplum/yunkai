@@ -11,6 +11,40 @@ export class SummaryState {
   untilTurn: number = 0;
 }
 
+interface TrackedJsonValue {
+  value: Object;
+  changed: boolean;
+}
+
+const RE_CAND_REF_JSON: RegExp = /"?(?:candidateRef|candidate_ref)"?\s*:\s*"[^"]*"/gi;
+const RE_CAND_REF_KV: RegExp = /\b(?:candidateRef|candidate_ref)\s*=\s*[^\s,;}"']+/gi;
+const RE_DATA_IMG: RegExp = /data:image\/[^;\s,]+;base64,[A-Za-z0-9+/=]+/gi;
+const RE_BEARER: RegExp = /Bearer\s+[A-Za-z0-9._\-]{8,}/gi;
+const RE_SK_KEY: RegExp = /\bsk-[A-Za-z0-9_\-]{8,}\b/g;
+
+function hasAnyDigit(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0x30 && c <= 0x39) { return true; }
+  }
+  return false;
+}
+
+function mightNeedContextSanitize(text: string, gear: string): boolean {
+  if (text.includes('candidate') || text.includes('Candidate') || text.includes('CANDIDATE') ||
+    text.includes('data:image/') || text.includes('Bearer') || text.includes('bearer') ||
+    text.includes('sk-')) {
+    return true;
+  }
+  if (gear === 'strict' || gear === 'standard') {
+    if (hasAnyDigit(text)) { return true; }
+    if (gear === 'strict' && (text.includes(':') || text.includes('：') || text.includes('=') || text.includes('为') || text.includes('是'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export class Summarizer {
   static readonly SUMMARY_TURN_THRESHOLD: number = 12;
   static readonly SUMMARY_CHAR_THRESHOLD: number = 16000;
@@ -21,29 +55,41 @@ export class Summarizer {
     '用平铺陈述句，不要逐句罗列，不要添加对话中没有的内容。';
 
   static sanitizeForContext(text: string, gear: string = 'strict'): string {
-    if (text === '') {
-      return '';
+    if (text === '' || !mightNeedContextSanitize(text, gear)) {
+      return text;
     }
-    let out = text
-      .replace(/"?(?:candidateRef|candidate_ref)"?\s*:\s*"[^"]*"/gi, '"candidateRef":"[redacted-ref]"')
-      .replace(/\b(?:candidateRef|candidate_ref)\s*=\s*[^\s,;}"']+/gi, 'candidateRef=[redacted-ref]')
-      .replace(/data:image\/[^;\s,]+;base64,[A-Za-z0-9+/=]+/gi, '[redacted-image-b64]')
-      .replace(/Bearer\s+[A-Za-z0-9._\-]{8,}/gi, 'Bearer [redacted-token]')
-      .replace(/\bsk-[A-Za-z0-9_\-]{8,}\b/g, '[redacted-api-key]');
-    out = PrivacyGate.redact(out, gear);
-    return out;
+    let out = text;
+    if (out.includes('candidate') || out.includes('Candidate') || out.includes('CANDIDATE')) {
+      RE_CAND_REF_JSON.lastIndex = 0;
+      out = out.replace(RE_CAND_REF_JSON, '"candidateRef":"[redacted-ref]"');
+      RE_CAND_REF_KV.lastIndex = 0;
+      out = out.replace(RE_CAND_REF_KV, 'candidateRef=[redacted-ref]');
+    }
+    if (out.includes('data:image/')) {
+      RE_DATA_IMG.lastIndex = 0;
+      out = out.replace(RE_DATA_IMG, '[redacted-image-b64]');
+    }
+    if (out.includes('Bearer') || out.includes('bearer')) {
+      RE_BEARER.lastIndex = 0;
+      out = out.replace(RE_BEARER, 'Bearer [redacted-token]');
+    }
+    if (out.includes('sk-')) {
+      RE_SK_KEY.lastIndex = 0;
+      out = out.replace(RE_SK_KEY, '[redacted-api-key]');
+    }
+    return PrivacyGate.redact(out, gear);
   }
 
   // Parse JSON tool arguments and redact string values per-key so JSON delimiters (" and }) are never corrupted.
   static sanitizeJsonArguments(rawArgs: string, gear: string = 'strict'): string {
-    if (rawArgs.trim() === '') {
+    if (rawArgs.trim() === '' || !mightNeedContextSanitize(rawArgs, gear)) {
       return rawArgs;
     }
     try {
       const parsed = JSON.parse(rawArgs) as Object;
       if (parsed !== null && typeof parsed === 'object') {
-        const sanitized = Summarizer.sanitizeJsonValue(parsed, gear);
-        return JSON.stringify(sanitized);
+        const res = Summarizer.sanitizeJsonValueTracked(parsed, gear);
+        return res.changed ? JSON.stringify(res.value) : rawArgs;
       }
     } catch (_e) {
       return JSON.stringify({ 'redacted_raw': Summarizer.sanitizeForContext(rawArgs, gear) });
@@ -51,35 +97,50 @@ export class Summarizer {
     return rawArgs;
   }
 
-  private static sanitizeJsonValue(val: Object, gear: string): Object {
+  private static sanitizeJsonValueTracked(val: Object, gear: string): TrackedJsonValue {
     if (typeof val === 'string') {
-      return Summarizer.sanitizeForContext(val, gear);
+      const clean = Summarizer.sanitizeForContext(val, gear);
+      return { value: clean, changed: clean !== val };
     }
     if (Array.isArray(val)) {
-      const arr: Object[] = [];
-      for (const item of val as Object[]) {
-        arr.push(item === null ? item : Summarizer.sanitizeJsonValue(item, gear));
+      const src = val as Object[];
+      let changed = false;
+      const arr: Object[] = new Array<Object>(src.length);
+      for (let i = 0; i < src.length; i++) {
+        const item = src[i];
+        if (item === null) {
+          arr[i] = item;
+        } else {
+          const sub = Summarizer.sanitizeJsonValueTracked(item, gear);
+          arr[i] = sub.value;
+          if (sub.changed) { changed = true; }
+        }
       }
-      return arr;
+      return { value: changed ? arr : val, changed: changed };
     }
     if (val !== null && typeof val === 'object') {
       const src = val as Record<string, Object>;
       const dst: Record<string, Object> = {};
       const keys = Object.keys(src);
-      for (const k of keys) {
+      let changed = false;
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
         const lowerKey = k.toLowerCase();
         const v = src[k];
         if (lowerKey === 'candidateref' || lowerKey === 'candidate_ref') {
           dst[k] = '[redacted-ref]';
+          if (v !== '[redacted-ref]') { changed = true; }
         } else if (v !== null && v !== undefined) {
-          dst[k] = Summarizer.sanitizeJsonValue(v, gear);
+          const sub = Summarizer.sanitizeJsonValueTracked(v, gear);
+          dst[k] = sub.value;
+          if (sub.changed) { changed = true; }
         } else {
           dst[k] = v;
         }
       }
-      return dst;
+      return { value: changed ? dst : val, changed: changed };
     }
-    return val;
+    return { value: val, changed: false };
   }
 
   static windowRows(rows: Msg[], untilTurn: number): Msg[] {
@@ -137,60 +198,46 @@ export class Summarizer {
 }
 
 export function stripTraceForPersist(trace: ChatMsg[], gear: string = 'strict'): ChatMsg[] {
-  let needsRewrite = false;
-  for (const m of trace) {
-    if (m.content_parts !== undefined && m.content_parts.length > 0) {
-      needsRewrite = true;
-      break;
-    }
-    if (Summarizer.sanitizeForContext(m.content, gear) !== m.content) {
-      needsRewrite = true;
-      break;
-    }
-    if (m.tool_calls !== undefined) {
-      for (const tc of m.tool_calls) {
-        if (Summarizer.sanitizeJsonArguments(tc.function.arguments, gear) !== tc.function.arguments) {
-          needsRewrite = true;
-          break;
-        }
-      }
-    }
-    if (needsRewrite) {
-      break;
-    }
-  }
-  if (!needsRewrite) { return trace; }
-
-  const out: ChatMsg[] = [];
-  for (const m of trace) {
+  let out: ChatMsg[] | null = null;
+  for (let i = 0; i < trace.length; i++) {
+    const m = trace[i];
     const hasParts = m.content_parts !== undefined && m.content_parts.length > 0;
     const cleanContent = Summarizer.sanitizeForContext(m.content, gear);
     let cleanCalls: ToolCall[] | undefined = m.tool_calls;
     let callsChanged = false;
     if (m.tool_calls !== undefined) {
-      const nextCalls: ToolCall[] = [];
-      for (const tc of m.tool_calls) {
+      let nextCalls: ToolCall[] | null = null;
+      for (let j = 0; j < m.tool_calls.length; j++) {
+        const tc = m.tool_calls[j];
         const cleanArgs = Summarizer.sanitizeJsonArguments(tc.function.arguments, gear);
         if (cleanArgs !== tc.function.arguments) {
+          if (nextCalls === null) {
+            nextCalls = m.tool_calls.slice(0, j);
+          }
           callsChanged = true;
+          const nextCall: ToolCall = {
+            id: tc.id,
+            type: tc.type,
+            function: { name: tc.function.name, arguments: cleanArgs }
+          };
+          if (tc.thought_signature !== undefined) {
+            nextCall.thought_signature = tc.thought_signature;
+          }
+          nextCalls.push(nextCall);
+        } else if (nextCalls !== null) {
+          nextCalls.push(tc);
         }
-        const nextCall: ToolCall = {
-          id: tc.id,
-          type: tc.type,
-          function: { name: tc.function.name, arguments: cleanArgs }
-        };
-        if (tc.thought_signature !== undefined) {
-          nextCall.thought_signature = tc.thought_signature;
-        }
-        nextCalls.push(nextCall);
       }
-      if (callsChanged) {
+      if (nextCalls !== null) {
         cleanCalls = nextCalls;
       }
     }
     if (!hasParts && cleanContent === m.content && !callsChanged) {
-      out.push(m);
+      if (out !== null) { out.push(m); }
       continue;
+    }
+    if (out === null) {
+      out = trace.slice(0, i);
     }
     const copy: ChatMsg = {
       role: m.role,
@@ -204,5 +251,5 @@ export function stripTraceForPersist(trace: ChatMsg[], gear: string = 'strict'):
     }
     out.push(copy);
   }
-  return out;
+  return out !== null ? out : trace;
 }
