@@ -330,6 +330,7 @@ export class LlmClient {
       let done = false;
       let httpErr = '';
       let firstChunkLogged = false;
+      let toolCallFlagged = false;
 
       const finish = (): void => {
         if (done) {
@@ -373,7 +374,8 @@ export class LlmClient {
             firstChunkLogged = true;
             console.info('yunkai_stream_first', `bytes=${chunk.length}`);
           }
-          if (onToolCallDetected !== undefined && TOOL_CALL_CHUNK_PATTERN.test(chunk)) {
+          if (!toolCallFlagged && onToolCallDetected !== undefined && TOOL_CALL_CHUNK_PATTERN.test(chunk)) {
+            toolCallFlagged = true;
             onToolCallDetected();
           }
           const completed = parser.feed(chunk);

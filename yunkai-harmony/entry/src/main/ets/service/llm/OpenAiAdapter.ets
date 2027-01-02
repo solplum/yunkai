@@ -74,7 +74,7 @@ class OpenAiStreamParser implements StreamParser {
   private finished: boolean = false;
   private readonly tcIds: Map<number, string> = new Map();
   private readonly tcNames: Map<number, string> = new Map();
-  private readonly tcArgs: Map<number, string> = new Map();
+  private readonly tcArgChunks: Map<number, string[]> = new Map();
   private readonly tcOrder: number[] = [];
 
   constructor(callbacks: StreamCallbacks) {
@@ -123,10 +123,12 @@ class OpenAiStreamParser implements StreamParser {
       if (name === undefined) {
         continue;
       }
+      const chunks = this.tcArgChunks.get(idx);
+      const argsJoined = chunks !== undefined && chunks.length > 0 ? chunks.join('') : '{}';
       toolCalls.push({
         id: id,
         type: 'function',
-        function: { name: name, arguments: this.tcArgs.get(idx) ?? '{}' }
+        function: { name: name, arguments: argsJoined }
       });
     }
     const msg: OpenAiMessage = { content: this.content };
@@ -147,19 +149,22 @@ class OpenAiStreamParser implements StreamParser {
     if (payload === '') {
       return false;
     }
-    const payloadObj = parseJsonObjectOrNull(payload);
-    if (payloadObj !== null && payloadObj['error'] !== undefined && payloadObj['error'] !== null) {
-      const errObj = payloadObj['error'] as Record<string, Object>;
-      const code = typeof errObj === 'object' && errObj['code'] !== undefined ? String(errObj['code']) : '';
-      const msg = typeof errObj === 'object' && errObj['message'] !== undefined
-        ? String(errObj['message']) : String(payloadObj['error']);
-      this.errMsg = sanitizeLlmErrorText(`LLM ${code}: ${msg}`);
-      return true;
-    }
     try {
-      const obj = JSON.parse(payload) as SseChunk;
-      if (obj.choices !== undefined && obj.choices !== null && obj.choices.length > 0) {
-        const delta = obj.choices[0].delta;
+      const obj = JSON.parse(payload) as Record<string, Object>;
+      if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
+        return false;
+      }
+      if (obj['error'] !== undefined && obj['error'] !== null) {
+        const errObj = obj['error'] as Record<string, Object>;
+        const code = typeof errObj === 'object' && errObj['code'] !== undefined ? String(errObj['code']) : '';
+        const msg = typeof errObj === 'object' && errObj['message'] !== undefined
+          ? String(errObj['message']) : String(obj['error']);
+        this.errMsg = sanitizeLlmErrorText(`LLM ${code}: ${msg}`);
+        return true;
+      }
+      const choices = obj['choices'] as DeltaChoice[] | undefined;
+      if (choices !== undefined && choices !== null && choices.length > 0) {
+        const delta = choices[0].delta;
         if (delta !== undefined && delta !== null) {
           this.applyDelta(delta);
         }
@@ -191,8 +196,10 @@ class OpenAiStreamParser implements StreamParser {
     if (tcs !== undefined && tcs !== null && Array.isArray(tcs)) {
       for (const tc of tcs) {
         const idx = typeof tc.index === 'number' ? tc.index : 0;
-        if (!this.tcArgs.has(idx)) {
-          this.tcArgs.set(idx, '');
+        let argBuf = this.tcArgChunks.get(idx);
+        if (argBuf === undefined) {
+          argBuf = [];
+          this.tcArgChunks.set(idx, argBuf);
           this.tcOrder.push(idx);
         }
         if (typeof tc.id === 'string' && tc.id !== '' && !this.tcIds.has(idx)) {
@@ -202,8 +209,8 @@ class OpenAiStreamParser implements StreamParser {
           tc.function.name !== '' && !this.tcNames.has(idx)) {
           this.tcNames.set(idx, tc.function.name);
         }
-        if (tc.function !== undefined && typeof tc.function.arguments === 'string') {
-          this.tcArgs.set(idx, (this.tcArgs.get(idx) ?? '') + tc.function.arguments);
+        if (tc.function !== undefined && typeof tc.function.arguments === 'string' && tc.function.arguments.length > 0) {
+          argBuf.push(tc.function.arguments);
         }
       }
     }

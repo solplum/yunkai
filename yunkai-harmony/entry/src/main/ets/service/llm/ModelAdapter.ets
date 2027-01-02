@@ -163,33 +163,49 @@ export class SseStreamBuffer {
   sawSseLine: boolean = false;
 
   feed(chunk: string, onLine: (line: string) => boolean, onError: (err: string) => void): boolean {
-    this.pending += chunk;
-    const trimmed = this.pending.trimStart();
-    if (!this.sawSseLine && trimmed.startsWith('{')) {
-      const err200 = detectHttp200ErrorBody(this.pending);
-      if (err200 !== '') {
-        onError(err200);
-        return true;
+    if (chunk.length > 0) {
+      this.pending = this.pending.length === 0 ? chunk : this.pending + chunk;
+    }
+    const len = this.pending.length;
+    if (len === 0) {
+      return false;
+    }
+    if (!this.sawSseLine) {
+      let firstNonWs = 0;
+      while (firstNonWs < len) {
+        const c = this.pending.charCodeAt(firstNonWs);
+        if (c !== 0x20 && c !== 0x09 && c !== 0x0A && c !== 0x0D) { break; }
+        firstNonWs++;
       }
-      // Keep buffering multi-line HTTP 200 JSON error objects until complete or an SSE line appears.
-      if (!this.pending.includes('data:') && !this.pending.includes('event:')) {
-        return false;
+      if (firstNonWs < len && this.pending.charCodeAt(firstNonWs) === 0x7B) { // '{'
+        const err200 = detectHttp200ErrorBody(this.pending);
+        if (err200 !== '') {
+          onError(err200);
+          return true;
+        }
+        // Keep buffering multi-line HTTP 200 JSON error objects until complete or an SSE line appears.
+        if (this.pending.indexOf('data:') < 0 && this.pending.indexOf('event:') < 0) {
+          return false;
+        }
       }
     }
-    let nl = this.pending.indexOf('\n');
+    let start = 0;
+    let nl = this.pending.indexOf('\n', start);
     while (nl >= 0) {
-      let line = this.pending.substring(0, nl);
-      if (line.endsWith('\r')) {
-        line = line.substring(0, line.length - 1);
-      }
-      this.pending = this.pending.substring(nl + 1);
-      if (line.startsWith('data:') || line.startsWith('event:')) {
+      const end = (nl > start && this.pending.charCodeAt(nl - 1) === 0x0D) ? nl - 1 : nl;
+      const line = this.pending.substring(start, end);
+      start = nl + 1;
+      if (!this.sawSseLine && (line.startsWith('data:') || line.startsWith('event:'))) {
         this.sawSseLine = true;
       }
       if (onLine(line)) {
+        this.pending = start >= len ? '' : this.pending.substring(start);
         return true;
       }
-      nl = this.pending.indexOf('\n');
+      nl = this.pending.indexOf('\n', start);
+    }
+    if (start > 0) {
+      this.pending = start >= len ? '' : this.pending.substring(start);
     }
     return false;
   }
