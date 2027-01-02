@@ -8,7 +8,7 @@ description: 定制、保存、预览、切换或重置应用外观主题（仅�
 你可以通过以下 5 个原生工具实时管理和切换云开的外观主题，所有修改会立即写入本地配置并热刷新界面：
 
 - `list_themes`：查看内置「极简基座（高级白 / 高级黑）」、当前激活主题与全部已保存的自定义主题。
-- `save_theme`：校验、自动修复 WCAG 对比度并保存自定义主题。支持传入扁平种子字段（`id`、`label`、`primary`、`background`、`surface`、`text`、`mutedText`、`border`、`ok`、`warn`、`error`、`codeBg`、`codeText`、`inlineCodeText`、`backgroundLayer`）或完整的 `theme_json`（兼容 JSONC 注释与尾逗号）。默认 `apply: true` 立即生效。
+- `save_theme`：校验、自动修复 WCAG 对比度并保存自定义主题。支持传入扁平种子字段（`id`、`label`、`primary`、`background`、`surface`、`text`、`mutedText`、`border`、`ok`、`warn`、`error`、`codeBg`、`codeText`、`inlineCodeText`、`backgroundLayer`）或完整的 `theme_json`（兼容 JSONC 注释与尾逗号）。默认 `apply: false`，当用户要求「立即应用/换上」时显式传入 `apply: true`。
 - `apply_theme`：按 `id` 切换到指定已保存主题（传 `default` 回到内置极简基座）。
 - `delete_theme`：按 `id` 删除已保存的自定义主题；若删掉的是当前激活主题，自动回退到 `default`。
 - `reset_theme`：立即恢复内置「极简基座（高级白 / 高级黑）」。

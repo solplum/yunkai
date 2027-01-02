@@ -1,18 +1,12 @@
 import { SkinScheme, ARCHITECTURAL_LIGHT } from '../theme/Schemes';
-import { BG_LAYER_AMBIENT_GLOW, BG_LAYER_SUBTLE_GRADIENT } from '../theme/ThemeSpec';
+import { BG_LAYER_AMBIENT_GLOW, BG_LAYER_SUBTLE_GRADIENT, clampBgOpacity } from '../theme/ThemeSpec';
 
 @Component
 export struct WallpaperLayer {
   @StorageProp('scheme') scheme: SkinScheme = ARCHITECTURAL_LIGHT;
 
   private clampedOpacity(): number {
-    if (this.scheme.bgLayerKind === BG_LAYER_AMBIENT_GLOW) {
-      return Math.max(0, Math.min(0.22, this.scheme.bgLayerOpacity));
-    }
-    if (this.scheme.bgLayerKind === BG_LAYER_SUBTLE_GRADIENT) {
-      return Math.max(0, Math.min(0.35, this.scheme.bgLayerOpacity));
-    }
-    return 0;
+    return clampBgOpacity(this.scheme.bgLayerKind, this.scheme.bgLayerOpacity);
   }
 
   build() {

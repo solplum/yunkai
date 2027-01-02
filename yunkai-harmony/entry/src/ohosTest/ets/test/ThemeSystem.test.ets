@@ -4,6 +4,8 @@ import { common } from '@kit.AbilityKit';
 import { ARCHITECTURAL_DARK, ARCHITECTURAL_LIGHT, THEME_ID_DEFAULT } from '../../../main/ets/theme/Schemes';
 import {
   MAX_CUSTOM_THEMES,
+  MAX_GLOW_OPACITY,
+  MAX_GRADIENT_OPACITY,
   ThemeParseResult,
   ThemeSpec,
   contrastRatioHex,
@@ -41,6 +43,12 @@ interface TestRepairThemeInput {
   background: string;
   surface: string;
   text: string;
+  ok: string;
+  warn: string;
+  error: string;
+  codeBg: string;
+  codeText: string;
+  inlineCodeText: string;
   backgroundLayer: TestBgLayer;
 }
 
@@ -55,7 +63,7 @@ interface TestSaveThemeArgs {
   label: string;
   primary: string;
   background: string;
-  apply: boolean;
+  apply?: boolean;
 }
 
 interface TestIdArgs {
@@ -126,29 +134,56 @@ export default function themeSystemTest(): void {
     });
 
     it('themespec_jsonc_reserved_and_hex_guardrails', 0, () => {
-      expect(parseHexColor('#0F8') !== null).assertTrue();
-      expect(parseHexColor('#18181B') !== null).assertTrue();
-      expect(parseHexColor('#8018181B') !== null).assertTrue();
+      const c3 = parseHexColor('#0F8');
+      expect(c3 !== null).assertTrue();
+      if (c3 !== null) {
+        expect(c3.a).assertEqual(255);
+        expect(c3.r).assertEqual(0);
+        expect(c3.g).assertEqual(255);
+        expect(c3.b).assertEqual(136);
+      }
+      const c6 = parseHexColor('#18181B');
+      expect(c6 !== null).assertTrue();
+      if (c6 !== null) {
+        expect(c6.a).assertEqual(255);
+        expect(c6.r).assertEqual(24);
+        expect(c6.g).assertEqual(24);
+        expect(c6.b).assertEqual(27);
+      }
+      const c8 = parseHexColor('#8018181B');
+      expect(c8 !== null).assertTrue();
+      if (c8 !== null) {
+        expect(c8.a).assertEqual(128);
+        expect(c8.r).assertEqual(24);
+        expect(c8.g).assertEqual(24);
+        expect(c8.b).assertEqual(27);
+      }
       expect(parseHexColor('not-a-color') === null).assertTrue();
+      expect(parseHexColor('18181B') === null).assertTrue();
 
       const jsonc: string = '{\n' +
         '  // line comment\n' +
         '  "id": "test-celadon",\n' +
         '  "label": "雾灰青釉",\n' +
+        '  "description": "https://example.com/theme",\n' +
         '  /* block comment */\n' +
         '  "seeds": { "primary": "#3B7A75", "background": "#F4F6F5", },\n' +
-        '  "overrides": { "ok": "#15803D", },\n' +
+        '  "overrides": { "ok": "#15803D", "glassRail": "#FF18181B", },\n' +
         '  "backgroundLayer": { "kind": "ambient_glow", "colorA": "#3B7A75", "opacity": 0.9, },\n' +
         '  "unknownExtra": 123,\n' +
         '}';
       const cleaned = stripJsonCommentsAndTrailingCommas(jsonc);
-      expect(cleaned.includes('//')).assertFalse();
+      expect(cleaned.includes('https://example.com/theme')).assertTrue();
       const parsed: ThemeParseResult = parseThemeSpec(jsonc);
       expect(parsed.ok).assertTrue();
       expect(parsed.spec !== null).assertTrue();
       if (parsed.spec !== null) {
         expect(parsed.spec.id).assertEqual('test-celadon');
-        expect(parsed.spec.backgroundLayer.opacity <= 0.22).assertTrue();
+        expect(parsed.spec.description).assertEqual('https://example.com/theme');
+        expect(parsed.spec.backgroundLayer.opacity <= MAX_GLOW_OPACITY).assertTrue();
+        const derived = deriveSkinScheme(parsed.spec, false);
+        const rail = parseHexColor(derived.scheme.glassRail);
+        expect(rail !== null && rail.a <= Math.round(MAX_GRADIENT_OPACITY * 255)).assertTrue();
       }
 
       expect(parseThemeSpec('{"id":"default","label":"自定义"}').ok).assertFalse();
@@ -169,10 +204,15 @@ export default function themeSystemTest(): void {
         background: '#111111',
         surface: '#1A1A1A',
         text: '#222222',
+        ok: '#FAFAFA',
+        warn: '#111111',
+        error: '#222222',
+        codeBg: '#121215',
+        codeText: '#141418',
+        inlineCodeText: '#FFFFFF',
         backgroundLayer: bgLayer
       };
-      const badJson = JSON.stringify(repairInput);
-      const parsed = parseThemeSpec(badJson);
+      const parsed = parseThemeSpec(JSON.stringify(repairInput));
       expect(parsed.ok).assertTrue();
       if (parsed.spec !== null) {
         const light = deriveSkinScheme(parsed.spec, false);
@@ -183,27 +223,47 @@ export default function themeSystemTest(): void {
         expect(contrastRatioHex(light.scheme.textMid, light.scheme.glassBg) >= 4.5).assertTrue();
         expect(contrastRatioHex(light.scheme.onAccent, light.scheme.accent) >= 4.5).assertTrue();
         expect(contrastRatioHex(light.scheme.onBubbleUser, light.scheme.bubbleUser) >= 4.5).assertTrue();
-        expect(light.scheme.bgLayerOpacity <= 0.35).assertTrue();
+        expect(contrastRatioHex(light.scheme.codeText, light.scheme.codeBg) >= 4.5).assertTrue();
+        expect(contrastRatioHex(light.scheme.inlineCodeText, light.scheme.glassBg) >= 4.5).assertTrue();
+        expect(contrastRatioHex(light.scheme.okAccent, light.scheme.glassBg) >= 3.0).assertTrue();
+        expect(contrastRatioHex(light.scheme.warnAccent, light.scheme.glassBg) >= 3.0).assertTrue();
+        expect(contrastRatioHex(light.scheme.errorAccent, light.scheme.glassBg) >= 3.0).assertTrue();
+        expect(light.scheme.bgLayerOpacity <= MAX_GRADIENT_OPACITY).assertTrue();
 
         const dark = deriveSkinScheme(parsed.spec, true);
         expect(dark.ok).assertTrue();
         expect(contrastRatioHex(dark.scheme.textHi, dark.scheme.paperBase) >= 4.5).assertTrue();
         expect(contrastRatioHex(dark.scheme.textMid, dark.scheme.glassBg) >= 4.5).assertTrue();
         expect(contrastRatioHex(dark.scheme.onAccent, dark.scheme.accent) >= 4.5).assertTrue();
+        expect(contrastRatioHex(dark.scheme.codeText, dark.scheme.codeBg) >= 4.5).assertTrue();
+        expect(contrastRatioHex(dark.scheme.inlineCodeText, dark.scheme.glassBg) >= 4.5).assertTrue();
+        expect(contrastRatioHex(dark.scheme.okAccent, dark.scheme.glassBg) >= 3.0).assertTrue();
+        expect(contrastRatioHex(dark.scheme.warnAccent, dark.scheme.glassBg) >= 3.0).assertTrue();
+        expect(contrastRatioHex(dark.scheme.errorAccent, dark.scheme.glassBg) >= 3.0).assertTrue();
       }
     });
 
-    it('configstore_persistence_cap_and_active_delete_fallback', 0, async () => {
+    it('configstore_persistence_cap_rejection_and_fallback', 0, async () => {
       const ctx = appCtx();
       let list: ThemeSpec[] = [];
-      for (let i: number = 0; i < MAX_CUSTOM_THEMES + 5; i++) {
+      for (let i: number = 0; i < MAX_CUSTOM_THEMES; i++) {
         const capItem: TestCapThemeInput = { id: `test-cap-${i}`, label: `Cap ${i}`, primary: '#2563EB' };
         const p = parseThemeSpec(JSON.stringify(capItem));
         if (p.ok && p.spec !== null) {
-          list = upsertCustomTheme(list, p.spec);
+          const up = upsertCustomTheme(list, p.spec);
+          expect(up.ok).assertTrue();
+          list = up.list;
         }
       }
       expect(list.length).assertEqual(MAX_CUSTOM_THEMES);
+
+      const extraParsed = parseThemeSpec(JSON.stringify({ id: 'test-cap-overflow', label: 'Overflow', primary: '#2563EB' } as TestCapThemeInput));
+      expect(extraParsed.ok && extraParsed.spec !== null).assertTrue();
+      if (extraParsed.spec !== null) {
+        const overflowUp = upsertCustomTheme(list, extraParsed.spec);
+        expect(overflowUp.ok).assertFalse();
+        expect(overflowUp.error !== '').assertTrue();
+      }
 
       const savedJson = await ConfigStore.setCustomThemesJson(ctx, JSON.stringify(list));
       const readBack = parseCustomThemesList(savedJson);
@@ -213,9 +273,9 @@ export default function themeSystemTest(): void {
       await ConfigStore.setActiveThemeId(ctx, lastId);
       expect(await ConfigStore.getActiveThemeId(ctx)).assertEqual(lastId);
 
-      // Deleting active theme falls back to default
-      const reduced = removeCustomTheme(readBack, lastId);
-      await ConfigStore.setCustomThemesJson(ctx, JSON.stringify(reduced));
+      const updRes = await ConfigStore.updateCustomThemes(ctx, (cur: ThemeSpec[]): ThemeSpec[] => removeCustomTheme(cur, lastId));
+      expect(updRes.resetToDefault).assertTrue();
+      expect(updRes.activeThemeId).assertEqual(THEME_ID_DEFAULT);
       expect(await ConfigStore.getActiveThemeId(ctx)).assertEqual(THEME_ID_DEFAULT);
 
       const extScheme = await ConfigStore.syncAppearanceForExtensionFresh(ctx as common.ExtensionContext);
@@ -236,6 +296,9 @@ export default function themeSystemTest(): void {
 
     it('theme_tools_full_lifecycle_and_error_handling', 0, async () => {
       const ctx = appCtx();
+      await ConfigStore.setCustomThemesJson(ctx, '[]');
+      await ConfigStore.setActiveThemeId(ctx, THEME_ID_DEFAULT);
+
       const tools = ThemeTools.createAll(ctx);
       expect(tools.length).assertEqual(5);
 
@@ -245,18 +308,33 @@ export default function themeSystemTest(): void {
       const deleteTool = findTool(tools, 'delete_theme');
       const resetTool = findTool(tools, 'reset_theme');
 
-      const badSave = await saveTool.execute('{not valid json');
-      expect(badSave.includes('"error"')).assertTrue();
+      expect((await saveTool.execute('{not valid json')).includes('"error"')).assertTrue();
+      expect((await deleteTool.execute(JSON.stringify({ id: 'default' } as TestIdArgs))).includes('"error"')).assertTrue();
+      expect((await applyTool.execute(JSON.stringify({ id: 'test-missing-id' } as TestIdArgs))).includes('"error"')).assertTrue();
+      expect((await deleteTool.execute(JSON.stringify({ id: 'test-missing-id' } as TestIdArgs))).includes('"error"')).assertTrue();
+      const reservedArgs: TestSaveThemeArgs = { id: 'test-res', label: '高级白', primary: '#2F6F62', background: '#F5F7F6', apply: true };
+      expect((await saveTool.execute(JSON.stringify(reservedArgs))).includes('"error"')).assertTrue();
 
-      const saveArgs: TestSaveThemeArgs = {
+      // Default save_theme (apply omitted) must NOT switch activeThemeId.
+      const saveNoApply: TestSaveThemeArgs = {
+        id: 'test-ink-jade',
+        label: '松墨青玉',
+        primary: '#2F6F62',
+        background: '#F5F7F6'
+      };
+      const noApplyRes = JSON.parse(await saveTool.execute(JSON.stringify(saveNoApply))) as Record<string, Object>;
+      expect(noApplyRes['saved'] === true).assertTrue();
+      expect(noApplyRes['applied'] === false).assertTrue();
+      expect(noApplyRes['activeThemeId']).assertEqual(THEME_ID_DEFAULT);
+
+      const saveWithApply: TestSaveThemeArgs = {
         id: 'test-ink-jade',
         label: '松墨青玉',
         primary: '#2F6F62',
         background: '#F5F7F6',
         apply: true
       };
-      const saveResRaw = await saveTool.execute(JSON.stringify(saveArgs));
-      const saveRes = JSON.parse(saveResRaw) as Record<string, Object>;
+      const saveRes = JSON.parse(await saveTool.execute(JSON.stringify(saveWithApply))) as Record<string, Object>;
       expect(saveRes['saved'] === true).assertTrue();
       expect(saveRes['applied'] === true).assertTrue();
       expect(saveRes['activeThemeId']).assertEqual('test-ink-jade');
@@ -273,6 +351,7 @@ export default function themeSystemTest(): void {
 
       const delRes = JSON.parse(await deleteTool.execute(JSON.stringify(idArgs))) as Record<string, Object>;
       expect(delRes['deleted'] === true).assertTrue();
+      expect(delRes['resetToDefault'] === true).assertTrue();
       expect(delRes['activeThemeId']).assertEqual(THEME_ID_DEFAULT);
     });
 

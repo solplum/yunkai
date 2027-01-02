@@ -3,7 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { AppConfig } from '../model/Types';
 import { SkinScheme, THEME_ID_DEFAULT } from '../theme/Schemes';
-import { MAX_CUSTOM_THEMES, parseCustomThemesList } from '../theme/ThemeSpec';
+import { MAX_CUSTOM_THEMES, ThemeSpec, parseCustomThemesList } from '../theme/ThemeSpec';
 import {
   MOTION_SYSTEM,
   THEME_SYSTEM,
@@ -16,6 +16,13 @@ import {
 import { decodeStoredSecret, HuksAesGcmSecretCipher, SecretCipher } from './SecretCipher';
 
 export const PREF_APP_CONFIG: string = 'appConfig';
+
+export interface CustomThemesUpdateResult {
+  customThemesJson: string;
+  activeThemeId: string;
+  resetToDefault: boolean;
+  count: number;
+}
 
 export class ConfigStore {
   private static opQueue: Promise<void> = Promise.resolve();
@@ -181,29 +188,54 @@ export class ConfigStore {
     });
   }
 
-  static async setCustomThemesJson(ctx: common.Context, json: string): Promise<string> {
-    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
-      const list = parseCustomThemesList(json);
-      const capped = list.length > MAX_CUSTOM_THEMES ? list.slice(list.length - MAX_CUSTOM_THEMES) : list;
-      const cleanJson: string = JSON.stringify(capped);
+  static async updateCustomThemes(
+    ctx: common.Context,
+    transform: (current: ThemeSpec[]) => ThemeSpec[]
+  ): Promise<CustomThemesUpdateResult> {
+    return await ConfigStore.enqueue<CustomThemesUpdateResult>(async (): Promise<CustomThemesUpdateResult> => {
       const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      const rawJson: string = (await p.get('customThemesJson', '[]')) as string;
+      const currentList: ThemeSpec[] = parseCustomThemesList(rawJson);
+      const nextList: ThemeSpec[] = transform(currentList);
+      const capped: ThemeSpec[] = nextList.length > MAX_CUSTOM_THEMES
+        ? nextList.slice(nextList.length - MAX_CUSTOM_THEMES)
+        : nextList;
+      const cleanJson: string = JSON.stringify(capped);
       await p.put('customThemesJson', cleanJson);
-      const curActive: string = (await p.get('activeThemeId', THEME_ID_DEFAULT)) as string;
-      if (curActive !== THEME_ID_DEFAULT) {
+      const prevActive: string = ((await p.get('activeThemeId', THEME_ID_DEFAULT)) as string).trim();
+      let activeId: string = prevActive === '' ? THEME_ID_DEFAULT : prevActive;
+      let resetToDefault: boolean = false;
+      if (activeId !== THEME_ID_DEFAULT) {
         let exists: boolean = false;
         for (let i: number = 0; i < capped.length; i++) {
-          if (capped[i].id === curActive) {
+          if (capped[i].id === activeId) {
             exists = true;
             break;
           }
         }
         if (!exists) {
+          activeId = THEME_ID_DEFAULT;
+          resetToDefault = true;
           await p.put('activeThemeId', THEME_ID_DEFAULT);
         }
       }
       await p.flush();
-      return cleanJson;
+      const out: CustomThemesUpdateResult = {
+        customThemesJson: cleanJson,
+        activeThemeId: activeId,
+        resetToDefault: resetToDefault,
+        count: capped.length
+      };
+      return out;
     });
+  }
+
+  static async setCustomThemesJson(ctx: common.Context, json: string): Promise<string> {
+    const res: CustomThemesUpdateResult = await ConfigStore.updateCustomThemes(
+      ctx,
+      (_current: ThemeSpec[]): ThemeSpec[] => parseCustomThemesList(json)
+    );
+    return res.customThemesJson;
   }
 
   static getReduceMotionSync(ctx: common.Context): string {

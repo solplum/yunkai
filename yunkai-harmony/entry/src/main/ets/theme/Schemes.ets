@@ -7,7 +7,6 @@ export class SkinScheme {
   public themeId: string = 'default';
   public themeLabel: string = '高级白';
   public isDark: boolean = false;
-  // Architectural surfaces (ArkUI #RRGGBB / #AARRGGBB)
   public paperBase: string = '#FAFAFA';
   public glassBg: string = '#FFFFFF';
   public glassBgStrong: string = '#F7FFFFFF';
@@ -15,27 +14,21 @@ export class SkinScheme {
   public glassBorder: string = '#1718181B';
   public glassBorderTop: string = '#2418181B';
   public glassBorderSubtle: string = '#0F18181B';
-  // Typography hierarchy
   public textHi: string = '#18181B';
   public textMid: string = '#52525B';
   public textLow: string = '#71717A';
-  // Accent & foreground on accent
   public accent: string = '#18181B';
   public onAccent: string = '#FAFAFA';
   public accentSoft: string = '#1218181B';
-  // User bubble
   public bubbleUserTop: string = '#F1F1F4';
   public bubbleUser: string = '#F1F1F4';
   public onBubbleUser: string = '#18181B';
-  // Code blocks & inline code
   public codeBg: string = '#141417';
   public codeText: string = '#F4F4F6';
   public inlineCodeText: string = '#18181B';
-  // Status accents
   public okAccent: string = '#15803D';
   public warnAccent: string = '#B45309';
   public errorAccent: string = '#DC2626';
-  // Optional declarative background layer
   public bgLayerKind: string = '';
   public bgLayerColorA: string = '#00000000';
   public bgLayerColorB: string = '#00000000';

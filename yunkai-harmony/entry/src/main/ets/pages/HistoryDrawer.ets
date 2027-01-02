@@ -107,7 +107,7 @@ export struct HistoryDrawer {
                     .onAction(() => { this.onDeleteConversation(c); })
                 )
               }
-            }, (c: Conv) => `${c.id}_${c.updatedAt}`)
+            }, (c: Conv) => `${c.id}_${c.updatedAt}_${c.id === this.activeConvId ? 1 : 0}`)
           }
           .layoutWeight(1)
           .width('100%')

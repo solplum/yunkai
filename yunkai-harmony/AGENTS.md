@@ -20,10 +20,10 @@
 ArkTS（API 26）+ ArkWeb + RDB。入口 `entry/src/main/ets/`：
 - `pages/` Chat（消息流+发送管线，打开即对话的家）/ Index（跳板）/ Settings / SkillManage / Canvas / 组件 CanvasCard·HistoryDrawer·GuidePage
 - `service/` AgentLoop（引擎，MAX_STEPS=10+取消+事件回调）/ LlmClient（max_tokens 16384+function calling+chatMessage）/ tools/（AgentTool 载体+web_search·read_web·use_skill）/ SkillImporter / SearchClient（含 extractKeywords）/ HtmlGuard（sanitize+ReplyKind）/ HtmlExtractor / SearchRouter（现役但未接，M2 裁决）
-- `store/` Db（conversations/messages/skills 三表）/ ConversationRepo / MessageRepo / SkillRepo / ConfigStore（Preferences，含 longModel/autoRoute/**themeMode/skinId**）
-- `common/` WallpaperLayer（背景层：按 skinId 分叉 clear 壁纸/aurora 辉光）/ **ThemeMode**（主题三档 + 皮肤两维经 `applySkinAndTheme` 单点应用；两套枚举不同名，必须显式转换）
+- `store/` Db（conversations/messages/skills 三表）/ ConversationRepo / MessageRepo / SkillRepo / ConfigStore（Preferences，含 longModel/autoRoute/**themeMode/activeThemeId/customThemesJson/reduceMotion**）
+- `common/` WallpaperLayer（极简建筑感纯底 + 可选受限渐变/辉光背景层）/ **ThemeMode**（明暗三档 + 减弱动效三档 + 自定义主题经 `applySkinAndTheme` 单点应用；两套枚举不同名，必须显式转换）
 - `tests/fullflow/` 门2 清单 + `drive_harmony.sh` 驱动脚本
-- `theme/` **Schemes**（皮肤 token 层：SkinScheme + clear/aurora × 明暗四实例，AppStorage('scheme') 整体分发）+ ThemeTokens（几何/动效常量）
+- `theme/` **Schemes**（建筑感高级白/高级黑基座 token 层，`AppStorage('scheme')` 整体分发）+ **ThemeColorMath**（WCAG 2.1 亮度/对比度/alpha 展平/自动修复）+ **ThemeSpec**（JSONC 声明式自定义主题校验与派生）+ ThemeTokens（几何/阻尼动效常量）
 - `memory/` 忆枢集成（MemoryStore/注入/摘要/到顶继续，详见 git log 忆枢系列提交）
 - **双轨四协议架构（Phases H1–H4，协议定义于 `service/protocol/Protocols.ets`）**：
   - `BusinessAction` + RDB v4 回执：`service/business/BusinessActionRouter.ets`、`store/SecretCipher.ets`（HUKS AES-GCM `enc:v1:`）、`store/{TaskOperationRepo,ActionReceiptRepo}.ets`（重启/崩溃挂起操作锁入 `UNKNOWN` 禁止自动重放）、`service/llm/{OpenAiProtocol,AnthropicProtocol,GeminiProtocol}.ets`
