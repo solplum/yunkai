@@ -11,9 +11,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.zhuolin.yunkai.store.ConfigStore
 import com.zhuolin.yunkai.ui.NavRoot
 import com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
@@ -48,10 +51,17 @@ class MainActivity : ComponentActivity() {
             val customThemes by store.customThemesFlow.collectAsState(initial = emptyList())
             val reduceMotion by store.reduceMotionFlow.collectAsState(initial = ConfigStore.REDUCE_MOTION_SYSTEM)
             val effectiveDark = resolveGlassScheme(dark, activeThemeId, customThemes).isDark
+            val view = LocalView.current
             LaunchedEffect(effectiveDark) {
                 val bar = if (effectiveDark) SystemBarStyle.dark(Color.TRANSPARENT)
                 else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 this@MainActivity.enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !effectiveDark
+                    isAppearanceLightNavigationBars = !effectiveDark
+                }
             }
             YunkaiTheme(
                 darkTheme = dark,

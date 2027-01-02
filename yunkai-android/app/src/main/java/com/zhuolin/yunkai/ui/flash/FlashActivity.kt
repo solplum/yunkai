@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zhuolin.yunkai.YunkaiApp
@@ -113,10 +116,17 @@ class FlashActivity : ComponentActivity() {
             val customThemes by store.customThemesFlow.collectAsState(initial = emptyList())
             val reduceMotion by store.reduceMotionFlow.collectAsState(initial = ConfigStore.REDUCE_MOTION_SYSTEM)
             val effectiveDark = resolveGlassScheme(dark, activeThemeId, customThemes).isDark
+            val view = LocalView.current
             LaunchedEffect(effectiveDark) {
                 val bar = if (effectiveDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                 else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
                 this@FlashActivity.enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !effectiveDark
+                    isAppearanceLightNavigationBars = !effectiveDark
+                }
             }
             YunkaiTheme(
                 darkTheme = dark,

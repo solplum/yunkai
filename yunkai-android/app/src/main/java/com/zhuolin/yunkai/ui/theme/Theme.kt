@@ -1,6 +1,7 @@
 package com.zhuolin.yunkai.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -68,6 +69,7 @@ fun YunkaiTheme(
             error = glass.errorAccent,
         )
     }
+    // Leave TextStyle color unspecified so Material 3 LocalContentColor governs Buttons, TextButtons, and placeholders
     val typography = remember(glass) {
         Typography(
             titleLarge = TextStyle(
@@ -75,36 +77,30 @@ fun YunkaiTheme(
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.5).sp,
-                color = glass.textHi,
             ),
             titleMedium = TextStyle(
                 fontFamily = SoraFontFamily,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = (-0.3).sp,
-                color = glass.textHi,
             ),
             bodyLarge = TextStyle(
                 fontFamily = SoraFontFamily,
                 fontSize = 15.sp,
-                color = glass.textHi,
             ),
             bodyMedium = TextStyle(
                 fontFamily = SoraFontFamily,
                 fontSize = 14.sp,
-                color = glass.textHi,
             ),
             bodySmall = TextStyle(
                 fontFamily = SoraFontFamily,
                 fontSize = 12.sp,
                 fontFeatureSettings = "tnum",
-                color = glass.textLow,
             ),
             labelSmall = TextStyle(
                 fontFamily = SoraFontFamily,
                 fontSize = 11.sp,
                 fontFeatureSettings = "tnum",
-                color = glass.textMid,
             ),
         )
     }
@@ -112,6 +108,8 @@ fun YunkaiTheme(
         LocalGlassScheme provides glass,
         LocalReducedMotion provides reducedMotion,
     ) {
-        MaterialTheme(colorScheme = colors, typography = typography, content = content)
+        MaterialTheme(colorScheme = colors, typography = typography) {
+            CompositionLocalProvider(LocalContentColor provides glass.textHi, content = content)
+        }
     }
 }

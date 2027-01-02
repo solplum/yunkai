@@ -273,15 +273,47 @@ private fun CoreBlockCard(
     val limit = MemoryStore.coreLimitOf(block) ?: MemoryStore.CORE_HUMAN_LIMIT
     val over = content.length > limit
     GlassCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = glass.textHi, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = glass.textHi,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             Text("${content.length}/$limit", fontSize = 12.sp, color = if (over) glass.errorAccent else TextFaint)
-            if (onReset != null && !editing) {
-                TextButton(onClick = onReset) { Text("重置种子", color = TextMuted, fontSize = 12.sp) }
-            }
-            if (!editing) {
+        }
+        if (!editing) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 CopyMorphButton(onCopy = onCopy, showLabel = false)
-                TextButton(onClick = onEdit) { Text("编辑", color = glass.accent, fontSize = 12.5.sp) }
+                Spacer(Modifier.weight(1f))
+                if (onReset != null) {
+                    Text(
+                        "重置种子",
+                        fontSize = 12.sp,
+                        color = TextMuted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onReset)
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+                Text(
+                    "编辑",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = glass.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onEdit)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                )
             }
         }
         FluentAccordion(expanded = editing) {
