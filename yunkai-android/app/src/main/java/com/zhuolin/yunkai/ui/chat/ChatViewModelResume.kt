@@ -54,7 +54,7 @@ internal fun ChatViewModel.resumeTask(context: Context) {
                     }
                 },
                 isCancelled = { gen != genId },
-                extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + screenTools(gen) +
+                extraTools = com.zhuolin.yunkai.service.tools.createM2Tools(app) + themeTools() + screenTools(gen) +
                     com.zhuolin.yunkai.memory.createMemoryTools(app.memoryStore) {
                         app.configStore.load().memoryGear
                     },
@@ -89,7 +89,7 @@ internal fun ChatViewModel.resumeTask(context: Context) {
                 app.taskStateDao.delete(convId)
                 canContinue.value = false
             }
-            msgs.add(RenderMsg(nextId++, "assistant", content, kind, thinking = thinking.value, steps = steps.value))
+            msgs.add(RenderMsg(nextPreviewId(), "assistant", content, kind, thinking = thinking.value, steps = steps.value))
             // 后台完成：结果通知静默送达（Q7）
             if (!com.zhuolin.yunkai.MainActivity.activityForeground) {
                 com.zhuolin.yunkai.service.screen.ScreenNotify.notifyResult(

@@ -23,11 +23,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.zhuolin.yunkai.service.HtmlGuard
+import com.zhuolin.yunkai.ui.components.VectorChevronIcon
+import com.zhuolin.yunkai.ui.components.opticalRim
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
 import com.zhuolin.yunkai.ui.theme.TextDark
 import com.zhuolin.yunkai.ui.theme.TextMuted
@@ -54,10 +59,14 @@ fun CanvasScreen(onBack: () -> Unit) {
                     .size(34.dp)
                     .clip(CircleShape)
                     .background(glass.glassBg)
-                    .border(0.5.dp, glass.glassBorder, CircleShape)
+                    .opticalRim(CircleShape)
+                    .semantics { contentDescription = "返回" }
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center,
-            ) { Text("‹", fontSize = 18.sp, color = glass.textHi) }
+            ) {
+                Text("返回", fontSize = 1.sp, color = glass.textHi, modifier = Modifier.alpha(0.01f))
+                VectorChevronIcon(color = glass.textHi, size = 16.dp)
+            }
             Text("画布", fontSize = 19.sp, color = TextDark, modifier = Modifier.padding(start = 12.dp))
         }
 

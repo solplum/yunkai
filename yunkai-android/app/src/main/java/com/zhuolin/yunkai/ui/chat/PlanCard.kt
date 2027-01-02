@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,15 +28,12 @@ import androidx.compose.ui.unit.sp
 import com.zhuolin.yunkai.service.screen.PlanEvent
 import com.zhuolin.yunkai.service.screen.WriteAction
 import com.zhuolin.yunkai.service.screen.WritePlanExecutor
+import com.zhuolin.yunkai.ui.components.StrokeCheckmark
+import com.zhuolin.yunkai.ui.components.TideProgressOrb
+import com.zhuolin.yunkai.ui.components.opticalRim
 import com.zhuolin.yunkai.ui.theme.GlassTokens
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
 
-// 写操作计划卡（M2a-T6；2026-10-02 确认分级改造）：propose_plan 提交后出现在对话流里，
-// 提交即自动执行（无整计划批准门），卡片是进度+暂停确认面板：分档确认/敏感急停在此放行，任意时刻可取消。
-// 可见性由状态机决定：非终态（Executing/两种 Paused）才渲染，Done/Stopped 自动消失。
-// 卡片只读 state（步骤/进度）+ lastLabels（步骤文案）；失败步与敏感暂停原因只在 events 里，
-// 故额外收集事件（卡片在 Executing 起即上屏，早于任何 StepEcho/SensitivePaused 事件）。
-// 已知降级：若用户在计划执行中途才回到本页，早于订阅的事件已丢弃 → 之前的失败步会显示为已完成。
 @Composable
 fun PlanCardHost(exec: WritePlanExecutor) {
     val st = exec.state.collectAsState().value
@@ -50,7 +47,6 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
     val glass = LocalGlassScheme.current
     val labels = exec.lastLabels
     val planId = exec.lastPlanId
-    // StepEcho 成功 1 次、失败 2 次（失败会补一条 [失败] 回显）→ 计数判定失败步，避免耦合前缀文案
     var echoCount by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var pauseReason by remember { mutableStateOf("") }
     LaunchedEffect(exec) {
@@ -63,7 +59,6 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
         }
     }
 
-    // 当前步号：Paused 停在哪一步，就高亮哪一步（Pending 时无当前步）
     val current = when (st) {
         is WritePlanExecutor.PlanState.Executing -> st.index
         is WritePlanExecutor.PlanState.SensitivePaused -> st.index
@@ -77,7 +72,7 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
             val reason = pauseReason.ifEmpty { exec.lastPauseReason }
             if (reason.isNotEmpty()) "敏感暂停：$reason" else "敏感暂停：当前页面命中敏感内容"
         }
-        // 安全审计（run-1 F-3）：确认门直显该步真实动作（输入动作连注入文本一起亮出）——确认绑定参数本身
+        // Literal parameter disclosure required on confirmation pause
         is WritePlanExecutor.PlanState.SendConfirmPaused -> {
             val desc = when (val a = exec.lastActions.getOrNull(st.index)) {
                 is WriteAction.Input -> "将输入「${a.text}」（可能发送给他人）"
@@ -92,38 +87,38 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
         is WritePlanExecutor.PlanState.TargetChanged -> st.reason
         else -> ""
     }
+    val progress = if (labels.isNotEmpty() && current >= 0) {
+        ((current + 0.5f) / labels.size.toFloat()).coerceIn(0.2f, 0.9f)
+    } else 0.25f
 
+    val shape = RoundedCornerShape(GlassTokens.R_CARD.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(GlassTokens.R_CARD.dp))
+            .clip(shape)
             .background(glass.glassBg)
-            .border(GlassTokens.BORDER_W.dp, glass.glassBorder, RoundedCornerShape(GlassTokens.R_CARD.dp))
-            .padding(12.dp),
+            .opticalRim(shape)
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 安全审计（run-1 F-3）：计划级元数据（目的+目标应用）与每步真实参数随标签一并展示，
-        // 用户批准的是完整参数对象而非仅模型自拟标签
-        Text("写操作计划", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = glass.textHi)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TideProgressOrb(progress = progress, size = 24.dp)
+            Text("写操作计划", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = glass.textHi, modifier = Modifier.weight(1f))
+        }
         if (exec.lastSummary.isNotBlank() || exec.lastTargetPkg.isNotBlank()) {
-            val meta = listOf(
+            val meta = listOfNotNull(
                 exec.lastSummary.takeIf { it.isNotBlank() },
                 exec.lastTargetPkg.takeIf { it.isNotBlank() }?.let { "目标 $it" },
-            ).filterNotNull().joinToString(" · ")
+            ).joinToString(" · ")
             Text(meta, fontSize = 12.sp, color = glass.textMid, maxLines = 2)
         }
         for (i in labels.indices) {
             val failed = i in exec.failedSteps || (echoCount[i] ?: 0) >= 2
-            val mark = when {
-                failed -> "✗"
-                current >= 0 && i < current -> "✓"
-                i == current -> "▶"
-                else -> "·"
-            }
+            val completed = !failed && current >= 0 && i < current
             val color = when {
-                failed -> MaterialTheme.colorScheme.error
+                failed -> glass.errorAccent
                 i == current -> glass.accent
-                current >= 0 && i < current -> glass.textMid
+                completed -> glass.okAccent
                 else -> glass.textLow
             }
             val actionDesc = exec.lastActions.getOrNull(i)?.let { a ->
@@ -140,16 +135,29 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
                     WriteAction.Finished -> "完成"
                 }
             } ?: ""
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(mark, fontSize = 12.sp, color = color)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        failed -> Text("✗", fontSize = 11.sp, color = color)
+                        completed -> StrokeCheckmark(progress = 1f, color = color, strokeWidth = 1.6.dp, modifier = Modifier.size(11.dp))
+                        i == current -> Text("▶", fontSize = 10.sp, color = color)
+                        else -> Text("·", fontSize = 13.sp, color = color)
+                    }
+                }
                 Text(
                     if (actionDesc.isEmpty()) labels[i] else "${labels[i]}：$actionDesc",
-                    fontSize = 13.sp, color = color, maxLines = 3,
+                    fontSize = 13.sp,
+                    color = if (completed) glass.textMid else color,
+                    maxLines = 3,
                 )
             }
         }
         if (status.isNotEmpty()) {
-            Text(status, fontSize = 12.sp, color = if (st is WritePlanExecutor.PlanState.SensitivePaused) MaterialTheme.colorScheme.error else glass.textMid)
+            Text(
+                status,
+                fontSize = 12.sp,
+                color = if (st is WritePlanExecutor.PlanState.SensitivePaused) glass.errorAccent else glass.textMid,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             when (st) {
@@ -176,18 +184,22 @@ private fun PlanCard(exec: WritePlanExecutor, st: WritePlanExecutor.PlanState) {
     }
 }
 
-// 卡片内按钮：本地简化玻璃样式（不引用 settings 包 internal 的 GlassCard）
 @Composable
 private fun PlanBtn(label: String, accent: Boolean, onClick: () -> Unit) {
     val glass = LocalGlassScheme.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (accent) glass.accentSoft else glass.glassBgStrong)
+            .background(if (accent) glass.accent else glass.glassBgStrong)
             .border(GlassTokens.BORDER_W.dp, glass.glassBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp),
     ) {
-        Text(label, fontSize = 13.sp, color = if (accent) glass.accent else glass.textMid)
+        Text(
+            label,
+            fontSize = 13.sp,
+            fontWeight = if (accent) FontWeight.Medium else FontWeight.Normal,
+            color = if (accent) glass.onAccent else glass.textMid,
+        )
     }
 }

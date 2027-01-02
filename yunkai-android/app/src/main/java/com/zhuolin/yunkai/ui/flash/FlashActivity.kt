@@ -8,6 +8,7 @@ package com.zhuolin.yunkai.ui.flash
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -51,10 +52,12 @@ import com.zhuolin.yunkai.YunkaiApp
 import com.zhuolin.yunkai.service.screen.ScreenNotify
 import com.zhuolin.yunkai.ui.canvas.CanvasScreen
 import com.zhuolin.yunkai.ui.chat.ChatScreen
+import com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
 import com.zhuolin.yunkai.ui.theme.GlassTokens
 import com.zhuolin.yunkai.ui.theme.LocalGlassScheme
 import com.zhuolin.yunkai.ui.theme.YunkaiTheme
 import com.zhuolin.yunkai.ui.theme.panelScrimAlpha
+import com.zhuolin.yunkai.ui.theme.resolveGlassScheme
 import com.zhuolin.yunkai.store.ConfigStore
 
 // 面板高度形态常量（拖拽阈值与缺省，均按屏幕高度占比）
@@ -100,13 +103,27 @@ class FlashActivity : ComponentActivity() {
         val store = ConfigStore(applicationContext)
         setContent {
             val mode by store.themeModeFlow.collectAsState(initial = ConfigStore.THEME_SYSTEM)
+            val systemDark = isSystemInDarkTheme()
             val dark = when (mode) {
                 ConfigStore.THEME_DARK -> true
                 ConfigStore.THEME_LIGHT -> false
-                else -> isSystemInDarkTheme()
+                else -> systemDark
             }
-            val skin by store.skinFlow.collectAsState(initial = ConfigStore.SKIN_CLEAR)
-            YunkaiTheme(darkTheme = dark, skin = skin) {
+            val activeThemeId by store.activeThemeIdFlow.collectAsState(initial = DEFAULT_THEME_ID)
+            val customThemes by store.customThemesFlow.collectAsState(initial = emptyList())
+            val reduceMotion by store.reduceMotionFlow.collectAsState(initial = ConfigStore.REDUCE_MOTION_SYSTEM)
+            val effectiveDark = resolveGlassScheme(dark, activeThemeId, customThemes).isDark
+            LaunchedEffect(effectiveDark) {
+                val bar = if (effectiveDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                this@FlashActivity.enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
+            }
+            YunkaiTheme(
+                darkTheme = dark,
+                activeThemeId = activeThemeId,
+                customThemes = customThemes,
+                reduceMotion = reduceMotion,
+            ) {
                 FlashPanelHost(store, onFinish = { finish() })
             }
         }

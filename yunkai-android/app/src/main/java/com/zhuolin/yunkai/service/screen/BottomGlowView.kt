@@ -35,15 +35,20 @@ object BottomGlow {
     private const val PEAK = 0.85f
 
     /** 拖拽开始调用（幂等：已显示则只保活）。setLevel 须在主线程（拖拽触摸即主线程）。 */
-    fun show(context: Context) {
-        if (view != null) return   // 幂等前置：拖拽期每次 MOVE 都调 show，别反复 post 空跑 runnable
+    fun show(
+        context: Context,
+        accentArgb: Int = 0xFF18181B.toInt(),
+        isDark: Boolean = false,
+        reducedMotion: Boolean = false,
+    ) {
+        if (view != null) return
         val run = {
             try {
                 if (view == null) {
                     fadeAnim?.cancel(); fadeAnim = null
                     val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                     val dm = context.resources.displayMetrics
-                    val v = GlowView(context)
+                    val v = GlowView(context, accentArgb, isDark)
                     val lp = WindowManager.LayoutParams(
                         dm.widthPixels, (dm.heightPixels * ZONE_FRACTION).toInt(),
                         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -58,8 +63,12 @@ object BottomGlow {
                     view = v
                     wm = windowManager
                     windowManager.addView(v, lp)
-                    v.alpha = 0f
-                    v.animate().alpha(BASE).setDuration(180L).start()
+                    if (reducedMotion) {
+                        v.alpha = BASE
+                    } else {
+                        v.alpha = 0f
+                        v.animate().alpha(BASE).setDuration(180L).start()
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.w("yunkai", "BottomGlow show failed: ${e.message}")
@@ -77,10 +86,14 @@ object BottomGlow {
         v.alpha = BASE + (PEAK - BASE) * t * t
     }
 
-    /** 手势收场：dismiss=true 随雾化 320ms 慢收，否则 150ms 快收。 */
-    fun release(dismiss: Boolean) {
+    /** 手势收场：dismiss=true 随雾化 320ms 慢收，否则 150ms 快收；reducedMotion 直接移除。 */
+    fun release(dismiss: Boolean, reducedMotion: Boolean = false) {
         val v = view ?: return
         fadeAnim?.cancel()
+        if (reducedMotion) {
+            remove()
+            return
+        }
         fadeAnim = ValueAnimator.ofFloat(v.alpha, 0f).apply {
             duration = if (dismiss) 320L else 150L
             addUpdateListener { a -> v.alpha = a.animatedValue as Float }
@@ -100,21 +113,27 @@ object BottomGlow {
     }
 }
 
-private class GlowView(context: Context) : View(context) {
+private class GlowView(
+    context: Context,
+    private val accentArgb: Int,
+    private val isDark: Boolean,
+) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val dp = resources.displayMetrics.density
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        // 主体渐变：上透下浓的冷灰蓝雾面
-        paint.shader = LinearGradient(
-            0f, h * 0.35f, 0f, h,
-            Color.TRANSPARENT, Color.parseColor("#8FA3C8"), Shader.TileMode.CLAMP)
+        val glowBase = Color.argb(
+            if (isDark) 130 else 110,
+            Color.red(accentArgb),
+            Color.green(accentArgb),
+            Color.blue(accentArgb),
+        )
+        paint.shader = LinearGradient(0f, h * 0.35f, 0f, h, Color.TRANSPARENT, glowBase, Shader.TileMode.CLAMP)
         c.drawRect(0f, h * 0.35f, w, h, paint)
-        // 底缘亮线（1.5dp）：光带的"地平线"，深浅背景都可读
         paint.shader = null
-        paint.color = Color.parseColor("#B9C7E2")
+        paint.color = Color.argb(if (isDark) 185 else 150, Color.red(accentArgb), Color.green(accentArgb), Color.blue(accentArgb))
         c.drawRect(0f, h - 1.5f * dp, w, h, paint)
     }
 }

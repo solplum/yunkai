@@ -16,8 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.zhuolin.yunkai.store.ConfigStore
 import com.zhuolin.yunkai.ui.NavRoot
+import com.zhuolin.yunkai.ui.theme.DEFAULT_THEME_ID
 import com.zhuolin.yunkai.ui.theme.WallpaperLayer
 import com.zhuolin.yunkai.ui.theme.YunkaiTheme
+import com.zhuolin.yunkai.ui.theme.resolveGlassScheme
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -28,31 +30,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge() // 沉浸式：壁纸直通状态栏/导航栏，对齐鸿蒙版沉浸式窗口
+        enableEdgeToEdge()
         val store = ConfigStore(applicationContext)
         // POST_NOTIFICATIONS（API 33+）：屏幕感知后台进度/结果通知需要；拒绝则通知静默降级，不影响主流程
         if (Build.VERSION.SDK_INT >= 33) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 41)
         }
         setContent {
-            // 主题模式：跟随系统（默认）/ 浅色 / 深色——设置页写入 ConfigStore 即改主题
             val mode by store.themeModeFlow.collectAsState(initial = ConfigStore.THEME_SYSTEM)
+            val systemDark = isSystemInDarkTheme()
             val dark = when (mode) {
                 ConfigStore.THEME_DARK -> true
                 ConfigStore.THEME_LIGHT -> false
-                else -> isSystemInDarkTheme()
+                else -> systemDark
             }
-            // 皮肤：clear 通透（默认）/ aurora 极光——设置页写入即生效（MainActivity 订阅 ConfigStore.skinFlow 换 scheme）
-            val skin by store.skinFlow.collectAsState(initial = ConfigStore.SKIN_CLEAR)
-            // 系统栏图标明暗随主题翻转（手动档时系统不知道，必须显式设，否则暗色下看不清时间/电量）
-            LaunchedEffect(dark) {
-                val bar = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+            val activeThemeId by store.activeThemeIdFlow.collectAsState(initial = DEFAULT_THEME_ID)
+            val customThemes by store.customThemesFlow.collectAsState(initial = emptyList())
+            val reduceMotion by store.reduceMotionFlow.collectAsState(initial = ConfigStore.REDUCE_MOTION_SYSTEM)
+            val effectiveDark = resolveGlassScheme(dark, activeThemeId, customThemes).isDark
+            LaunchedEffect(effectiveDark) {
+                val bar = if (effectiveDark) SystemBarStyle.dark(Color.TRANSPARENT)
                 else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 this@MainActivity.enableEdgeToEdge(statusBarStyle = bar, navigationBarStyle = bar)
             }
-            YunkaiTheme(darkTheme = dark, skin = skin) {
+            YunkaiTheme(
+                darkTheme = dark,
+                activeThemeId = activeThemeId,
+                customThemes = customThemes,
+                reduceMotion = reduceMotion,
+            ) {
                 Box(Modifier.fillMaxSize()) {
-                    WallpaperLayer() // 全局壁纸垫底层（不吃点击由下层页面自己消费）
+                    WallpaperLayer()
                     NavRoot()
                 }
             }

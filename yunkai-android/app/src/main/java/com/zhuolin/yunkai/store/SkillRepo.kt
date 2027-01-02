@@ -94,13 +94,15 @@ class SkillRepo(private val dao: SkillDao) : SkillSource {
         dao.delete(SkillEntity(id = id, name = "", description = null, content = null))
     }
 
-    // 首启播种内置技能（幂等：无同名行才插，重复启动不重插；失败不向上抛）。
-    // expectedName 由调用方给定（与 raw 文件 frontmatter 一致），防 parse 失败导致重复插。
-    // 内置多技能共用本入口（eli5 / 狗头军师）。
+    // 首启播种内置技能（幂等：无同名行则插；若已存在且为内置行且内容/描述变更则原地更新）
     suspend fun ensureBuiltin(expectedName: String, text: String) {
-        if (dao.countByName(expectedName) > 0) return
         val skill = com.zhuolin.yunkai.service.SkillImporter.parse(text) ?: return
-        insert(skill.name, skill.description, skill.content, true)
+        val existing = dao.getByName(expectedName)
+        if (existing == null) {
+            insert(skill.name, skill.description, skill.content, true)
+        } else if (existing.builtin == 1 && (existing.description != skill.description || existing.content != skill.content)) {
+            dao.upsert(existing.copy(description = skill.description, content = skill.content))
+        }
     }
 
     private fun SkillEntity.toSkill() = AgentSkill(

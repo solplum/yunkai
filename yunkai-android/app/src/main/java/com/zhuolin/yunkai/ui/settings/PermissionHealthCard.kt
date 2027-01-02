@@ -136,16 +136,16 @@ fun PermissionHealthCard() {
                 else -> "悬浮球、读屏、写操作都依赖它；系统列表拉到「已下载的应用」分组找「云开」"
             },
             badge = when (a11y) {
-                A11yState.ON_CONNECTED -> "✓ 运行中"
-                A11yState.ON_NOT_BOUND -> "⚡ 已开启未连接"
-                A11yState.OFF -> "✕ 未开启"
-                A11yState.COMPONENT_DISABLED -> "✕ 服务已禁用"
+                A11yState.ON_CONNECTED -> "运行中"
+                A11yState.ON_NOT_BOUND -> "已开启未连接"
+                A11yState.OFF -> "未开启"
+                A11yState.COMPONENT_DISABLED -> "服务已禁用"
             },
             badgeColor = when (a11y) {
-                A11yState.ON_CONNECTED -> Color(0xFF6BCB77)
-                A11yState.ON_NOT_BOUND -> Color(0xFFFFB74D)
-                A11yState.OFF -> Color(0xFFFF8A80)
-                A11yState.COMPONENT_DISABLED -> Color(0xFFFF8A80)
+                A11yState.ON_CONNECTED -> glass.okAccent
+                A11yState.ON_NOT_BOUND -> glass.warnAccent
+                A11yState.OFF -> glass.errorAccent
+                A11yState.COMPONENT_DISABLED -> glass.errorAccent
             },
             actions = {
                 when (a11y) {
@@ -168,8 +168,8 @@ fun PermissionHealthCard() {
         PermissionRow(
             name = "通知权限",
             hint = "后台执行的进度与结果通知",
-            badge = if (notifyOk) "✓ 就绪" else "✕ 未开启",
-            badgeColor = if (notifyOk) Color(0xFF6BCB77) else Color(0xFFFF8A80),
+            badge = if (notifyOk) "就绪" else "未开启",
+            badgeColor = if (notifyOk) glass.okAccent else glass.errorAccent,
             actions = {
                 if (!notifyOk) ActionChip("去开启") {
                     context.startActivity(
@@ -183,8 +183,8 @@ fun PermissionHealthCard() {
         PermissionRow(
             name = "获取应用列表",
             hint = "屏蔽应用选择列表；HyperOS 侧载默认拒（设置→应用管理→云开→权限）",
-            badge = if (appListOk) "✓ 就绪" else "✕ 未授权",
-            badgeColor = if (appListOk) Color(0xFF6BCB77) else Color(0xFFFF8A80),
+            badge = if (appListOk) "就绪" else "未授权",
+            badgeColor = if (appListOk) glass.okAccent else glass.errorAccent,
             actions = {
                 if (!appListOk) ActionChip("去授权") {
                     context.startActivity(
