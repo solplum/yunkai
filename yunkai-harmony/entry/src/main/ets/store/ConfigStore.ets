@@ -40,9 +40,9 @@ export class ConfigStore {
       c.searchApiKey = searchDecoded.value;
       c.searchKeyDecryptFailed = searchDecoded.decryptFailed;
 
-      c.memoryGear = (await p.get('memoryGear', 'strict')) as string;
-      c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
-      c.imeSecurityMode = ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+      c.memoryGear = (await p.get('memoryGear', 'free')) as string;
+      c.maxSteps = ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 50)) as number);
+      c.imeSecurityMode = ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'FULL')) as string);
       c.hdcDirectEndpoint = (await p.get('hdcDirectEndpoint', '')) as string;
       c.relayUrl = (await p.get('relayUrl', '')) as string;
       const rawRelayToken = (await p.get('relayToken', '')) as string;
@@ -158,7 +158,7 @@ export class ConfigStore {
 
   static async getMemoryGear(ctx: common.Context): Promise<string> {
     const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-    return (await p.get('memoryGear', 'strict')) as string;
+    return (await p.get('memoryGear', 'free')) as string;
   }
 
   static async setMemoryGear(ctx: common.Context, gear: string): Promise<void> {
@@ -169,7 +169,7 @@ export class ConfigStore {
 
   static async getMaxSteps(ctx: common.Context): Promise<number> {
     const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-    return ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 25)) as number);
+    return ConfigStore.sanitizeMaxSteps((await p.get('maxSteps', 50)) as number);
   }
 
   static async setMaxSteps(ctx: common.Context, steps: number): Promise<void> {
@@ -179,17 +179,17 @@ export class ConfigStore {
   }
 
   static sanitizeMaxSteps(v: number): number {
-    return (v === 10 || v === 25 || v === 50) ? v : 25;
+    return (v === 10 || v === 25 || v === 50 || v === 100) ? v : 50;
   }
 
   static sanitizeImeMode(raw: string): string {
-    return raw.trim().toUpperCase() === 'FULL' ? 'FULL' : 'BASIC';
+    return raw.trim().toUpperCase() === 'BASIC' ? 'BASIC' : 'FULL';
   }
 
   static async getImeSecurityMode(ctx: common.Context): Promise<string> {
     return await ConfigStore.enqueue<string>(async (): Promise<string> => {
       const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-      return ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+      return ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'FULL')) as string);
     });
   }
 
@@ -202,7 +202,7 @@ export class ConfigStore {
         // Ignore if not yet cached in this process.
       }
       const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-      return ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'BASIC')) as string);
+      return ConfigStore.sanitizeImeMode((await p.get('imeSecurityMode', 'FULL')) as string);
     });
   }
 

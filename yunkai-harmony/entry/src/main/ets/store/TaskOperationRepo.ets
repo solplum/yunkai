@@ -169,14 +169,24 @@ export class TaskOperationRepo {
   }
 
   static async resolveAllUnknown(ctx: common.Context): Promise<number> {
-    const list = await TaskOperationRepo.listUnknown(ctx);
     const store = await Db.get(ctx);
+    const rs = await store.querySql(
+      `SELECT op_id FROM task_operations WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED', 'UNKNOWN')`
+    );
+    let count = 0;
+    try {
+      while (rs.goToNextRow()) {
+        count++;
+      }
+    } finally {
+      rs.close();
+    }
     const now = Date.now();
     await store.executeSql(
-      `UPDATE task_operations SET state = 'RESOLVED', updated_at = ? WHERE state = 'UNKNOWN'`,
+      `UPDATE task_operations SET state = 'RESOLVED', updated_at = ? WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED', 'UNKNOWN')`,
       [now]
     );
-    return list.length;
+    return count;
   }
 
   static async deleteByPlanId(ctx: common.Context, planId: string): Promise<void> {

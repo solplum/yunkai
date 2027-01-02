@@ -85,9 +85,9 @@ export class AppConfig {
   searchApiKey: string = '';
   apiKeyDecryptFailed: boolean = false;
   searchKeyDecryptFailed: boolean = false;
-  memoryGear: string = 'strict';      // 忆枢隐私挡位（strict|standard|free，未知回退 strict）
-  maxSteps: number = 25;              // 忆枢任务步数三档（10/25/50，非法收敛 25）
-  imeSecurityMode: string = 'BASIC';  // 云开输入法安全模式（BASIC|FULL，默认 BASIC）
+  memoryGear: string = 'free';        // 忆枢隐私挡位（strict|standard|free，默认 free 避免偏好误脱敏）
+  maxSteps: number = 50;              // 任务步数档位（10/25/50/100，默认 50 支持长链路探索）
+  imeSecurityMode: string = 'FULL';   // 云开输入法安全模式（BASIC|FULL，默认 FULL 放开自主输入）
   hdcDirectEndpoint: string = '';     // 本机无线调试直连端点（端口或 loopback/LAN host:port）
   relayUrl: string = '';              // Companion HDC Relay 地址（如 http://127.0.0.1:18765）
   relayToken: string = '';            // Companion HDC Relay Bearer 密钥（HUKS 密文落盘）

@@ -3,6 +3,7 @@
 import { router, promptAction, display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { BackgroundKeepAlive } from '../service/BackgroundKeepAlive';
 // 一期图片链路：相册/拍照/文件选择 + 图片压缩 + base64
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { picker } from '@kit.CoreFileKit';
@@ -105,11 +106,19 @@ struct Chat {
   // 忆枢 M5b/M3：上一轮到顶后为真，UI 出「▶ 继续」；换会话按 task_state 恢复
   @State canContinue: boolean = false;
   private memStore: MemoryStore | null = null;
+  private keepAlive: BackgroundKeepAlive | null = null;
   private nextId: number = 1;
   private listScroller: Scroller = new Scroller();
 
   private ctx(): common.UIAbilityContext {
     return getContext(this) as common.UIAbilityContext;
+  }
+
+  private ensureKeepAlive(): BackgroundKeepAlive {
+    if (this.keepAlive === null) {
+      this.keepAlive = BackgroundKeepAlive.forAbility(this.ctx());
+    }
+    return this.keepAlive;
   }
 
   private async mem(): Promise<MemoryStore> {
@@ -124,18 +133,12 @@ struct Chat {
   // 处理：回前台时若生成中 → 作废在途 gen（晚到的回答/错误全走丢弃分支，无需 abort 管道），
   // 立即还原 loading/输入并提示可重试；resumeTask 被打断时按 task_state 回恢复「▶继续」可用态。
   onAppResume(_propName: string): void {
-    if (!this.loading) { return; }
-    this.genId += 1;
-    this.loading = false;
-    this.streamText = '';
-    this.failed = true;
-    if (this.currentQuestion !== '') { this.input = this.currentQuestion; }
-    this.toast('后台中断了生成，已还原现场，可直接重试');
-    const cid: number = this.convId;
-    const st: MemoryStore | null = this.memStore;
-    if (st !== null && cid > 0) {
-      st.getTaskState(cid).then((v: string | null): void => { this.canContinue = v !== null; })
-        .catch((): void => { /* 查询失败保持现状 */ });
+    // 跨应用执行时（如 open_app / screen_exec_plan 切到外部应用再回云开），保持在途 AgentLoop 继续运行并刷新保活。
+    hilog.info(0x0000, 'yunkai', 'app resumed while loading=%{public}s gen=%{public}d', String(this.loading), this.genId);
+    if (this.loading && this.keepAlive !== null) {
+      this.keepAlive.refreshOnForeground().catch((e: Error) => {
+        hilog.warn(0x0000, 'yunkai', 'keepAlive refreshOnForeground failed: %{public}s', e.message);
+      });
     }
   }
 
@@ -150,6 +153,12 @@ struct Chat {
     const disp = display.getDefaultDisplaySync();
     this.screenW = disp.width / disp.densityPixels;
     this.drawerX = -this.drawerW(); // 初始收起位
+  }
+
+  aboutToDisappear(): void {
+    if (this.keepAlive !== null && this.keepAlive.isActive()) {
+      this.keepAlive.stop().catch((_e: Error) => {});
+    }
   }
 
   // ===== 抽屉开合（状态驱动 + 拖拽跟手）=====
@@ -261,6 +270,9 @@ struct Chat {
   private cancelLoading(): void {
     this.genId += 1;
     this.loading = false;
+    if (this.keepAlive !== null) {
+      this.keepAlive.stop().catch((_e: Error) => {});
+    }
   }
 
   // 立即：打断当前回答，马上发排队那句
@@ -336,7 +348,9 @@ struct Chat {
     this.msgs.push(um);
     this.scrollToBottom();
 
+    const ka: BackgroundKeepAlive = this.ensureKeepAlive();
     try {
+      await ka.start('yunkai-agent-loop');
       const cfg: AppConfig = await ConfigStore.load(this.ctx());
       if (cfg.baseUrl === '' || cfg.apiKey === '' || cfg.model === '') {
         this.input = q0;   // 失败还原输入，用户不必重打
@@ -498,6 +512,9 @@ struct Chat {
       }
     } finally {
       if (gen === this.genId) {
+        await ka.stop();
+      }
+      if (gen === this.genId) {
         this.loading = false;
         this.currentQuestion = '';
         this.streamText = '';
@@ -549,7 +566,9 @@ struct Chat {
     this.steps = 0;
     this.canContinue = false;
     this.scrollToBottom();
+    const ka: BackgroundKeepAlive = this.ensureKeepAlive();
     try {
+      await ka.start('yunkai-agent-loop');
       const cfg: AppConfig = await ConfigStore.load(this.ctx());
       if (cfg.baseUrl === '' || cfg.apiKey === '' || cfg.model === '') {
         this.failed = true;
@@ -617,6 +636,9 @@ struct Chat {
         }
       }
     } finally {
+      if (gen === this.genId) {
+        await ka.stop();
+      }
       if (gen === this.genId) {
         this.loading = false;
         this.streamText = '';

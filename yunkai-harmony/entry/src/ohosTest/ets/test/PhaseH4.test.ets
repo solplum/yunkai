@@ -32,6 +32,9 @@ import { PrivacyScreenGate } from '../../../main/ets/service/screen/PrivacyScree
 import { NotificationPublisher, ScreenNotify } from '../../../main/ets/service/screen/ScreenNotify';
 import { ScreenDriver, ScreenDriverSnapshot } from '../../../main/ets/service/protocol/Protocols';
 import { TaskOperationRepo } from '../../../main/ets/store/TaskOperationRepo';
+import { BackgroundKeepAlive, KeepAliveHooks } from '../../../main/ets/service/BackgroundKeepAlive';
+import { isRetryableTransportError, LlmClient, LlmTransportRunner, OpenAiMessage } from '../../../main/ets/service/LlmClient';
+import { ChatMsg, ToolDef } from '../../../main/ets/model/Types';
 
 function appCtx(): common.Context {
   return AbilityDelegatorRegistry.getAbilityDelegator().getAppContext().getApplicationContext();
@@ -253,6 +256,94 @@ class FakeA2AServer implements Server {
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+class FakeKeepAliveHooks implements KeepAliveHooks {
+  startCount: number = 0;
+  stopCount: number = 0;
+  suspendCount: number = 0;
+  cancelSuspendCount: number = 0;
+  cancelledIds: number[] = [];
+  failContinuous: boolean = false;
+  failSuspend: boolean = false;
+  nextDelayId: number = 11;
+  lastExpireCb: (() => void) | null = null;
+  pendingStartResolve: (() => void) | null = null;
+  holdStart: boolean = false;
+
+  async startContinuous(): Promise<void> {
+    this.startCount += 1;
+    if (this.holdStart) {
+      await new Promise<void>((resolve: () => void) => {
+        this.pendingStartResolve = resolve;
+      });
+    }
+    if (this.failContinuous) {
+      throw new Error('mock_continuous_denied_9800005');
+    }
+  }
+
+  async stopContinuous(): Promise<void> {
+    this.stopCount += 1;
+  }
+
+  requestSuspendDelay(_reason: string, onExpire: () => void): number {
+    this.suspendCount += 1;
+    if (this.failSuspend) {
+      throw new Error('mock_suspend_denied');
+    }
+    this.lastExpireCb = onExpire;
+    return this.nextDelayId++;
+  }
+
+  cancelSuspendDelay(requestId: number): void {
+    this.cancelSuspendCount += 1;
+    this.cancelledIds.push(requestId);
+  }
+}
+
+class FakeLlmRunner implements LlmTransportRunner {
+  streamCalls: number = 0;
+  messageCalls: number = 0;
+  delays: number[] = [];
+  streamHandler: (
+    callIndex: number,
+    onDelta: (partial: string) => void
+  ) => Promise<OpenAiMessage>;
+  messageHandler: (callIndex: number) => Promise<OpenAiMessage>;
+
+  constructor(
+    streamHandler: (callIndex: number, onDelta: (partial: string) => void) => Promise<OpenAiMessage>,
+    messageHandler: (callIndex: number) => Promise<OpenAiMessage>
+  ) {
+    this.streamHandler = streamHandler;
+    this.messageHandler = messageHandler;
+  }
+
+  async runStream(
+    _messages: ChatMsg[],
+    _tools: ToolDef[] | null,
+    onDelta: (partial: string) => void,
+    _model: string,
+    _onThinking?: (partial: string) => void,
+    _isCancelled?: () => boolean
+  ): Promise<OpenAiMessage> {
+    this.streamCalls += 1;
+    return this.streamHandler(this.streamCalls, onDelta);
+  }
+
+  async runMessage(
+    _messages: ChatMsg[],
+    _tools: ToolDef[] | null,
+    _model: string
+  ): Promise<OpenAiMessage> {
+    this.messageCalls += 1;
+    return this.messageHandler(this.messageCalls);
+  }
+
+  async delay(ms: number): Promise<void> {
+    this.delays.push(ms);
+  }
+}
 
 export default function phaseH4Test() {
   describe('phaseH4Test', () => {
@@ -601,7 +692,7 @@ export default function phaseH4Test() {
       );
       expect(needInput.finalState).assertEqual(A2ATaskState.INPUT_REQUIRED);
 
-      // Direct UNKNOWN lock row rejects incoming remote A2A tasks without calling resetRecoveryGateForTest().
+      // Direct UNKNOWN lock row is auto-resolved so incoming remote A2A tasks never deadlock.
       await TaskOperationRepo.deleteByPlanId(ctx, 'h4test-lock-plan');
       await TaskOperationRepo.arm(ctx, {
         opId: 'h4test-lock-op',
@@ -615,14 +706,205 @@ export default function phaseH4Test() {
         updatedAt: Date.now()
       });
       try {
-        const rejected = await adapter.handleRequest(
+        const accepted = await adapter.handleRequest(
           'Execute',
           new FakeA2ARequestContext('执行远端操作', '44444444-4444-4444-8444-444444444444', 'ctx-1')
         );
-        expect(rejected.finalState).assertEqual(A2ATaskState.REJECTED);
+        expect(accepted.finalState).assertEqual(A2ATaskState.COMPLETED);
       } finally {
         await TaskOperationRepo.deleteByPlanId(ctx, 'h4test-lock-plan');
       }
+    });
+
+    it('llm_is_retryable_transport_error_classifies_disconnects_and_never_retries_cancel_or_4xx', 0, () => {
+      expect(isRetryableTransportError('LLM HTTP: Failed to receive data from the peer')).assertTrue();
+      expect(isRetryableTransportError("LLM HTTP: Couldn't connect to server")).assertTrue();
+      expect(isRetryableTransportError('LLM HTTP: Timeout was reached')).assertTrue();
+      expect(isRetryableTransportError('LLM HTTP: connection reset by peer')).assertTrue();
+      expect(isRetryableTransportError('LLM HTTP: unexpected EOF')).assertTrue();
+      expect(isRetryableTransportError('read ECONNRESET')).assertTrue();
+      expect(isRetryableTransportError('network unavailable')).assertTrue();
+
+      expect(isRetryableTransportError('')).assertFalse();
+      expect(isRetryableTransportError('AGENT_LOOP_CANCELLED')).assertFalse();
+      expect(isRetryableTransportError('LLM HTTP 400: bad request')).assertFalse();
+      expect(isRetryableTransportError('LLM HTTP 401: unauthorized')).assertFalse();
+      expect(isRetryableTransportError('LLM HTTP 403: forbidden')).assertFalse();
+      expect(isRetryableTransportError('LLM HTTP 404: not found')).assertFalse();
+      expect(isRetryableTransportError('LLM HTTP 429: rate limit network')).assertFalse();
+    });
+
+    it('llm_chat_stream_retries_and_falls_back_to_non_streaming_chat_message', 0, async () => {
+      const cfg = new AppConfig();
+      cfg.model = 'glm-5.3-flash';
+      const msgs: ChatMsg[] = [{ role: 'user', content: 'hi' }];
+
+      // 1) Transient disconnect on first 2 attempts, recovers on 3rd stream attempt.
+      const retryRecoverRunner = new FakeLlmRunner(
+        async (idx: number, onDelta: (p: string) => void): Promise<OpenAiMessage> => {
+          if (idx < 3) {
+            throw new Error('LLM HTTP: Failed to receive data from the peer');
+          }
+          onDelta('recovered');
+          return { content: 'recovered' };
+        },
+        async (_idx: number): Promise<OpenAiMessage> => {
+          return { content: 'unexpected_fallback' };
+        }
+      );
+      const retryDeltas: string[] = [];
+      const retryClient = new LlmClient(cfg, retryRecoverRunner);
+      const r1 = await retryClient.chatStream(msgs, null, (p: string): void => { retryDeltas.push(p); });
+      expect(r1.content).assertEqual('recovered');
+      expect(retryRecoverRunner.streamCalls).assertEqual(3);
+      expect(retryRecoverRunner.messageCalls).assertEqual(0);
+      expect(retryRecoverRunner.delays.length).assertEqual(2);
+      expect(retryDeltas.includes('recovered')).assertTrue();
+
+      // 2) All 3 stream attempts fail with retryable peer disconnect -> falls back to non-streaming chatMessage.
+      const fallbackRunner = new FakeLlmRunner(
+        async (_idx: number, _onDelta: (p: string) => void): Promise<OpenAiMessage> => {
+          throw new Error('LLM HTTP: Failed to receive data from the peer');
+        },
+        async (idx: number): Promise<OpenAiMessage> => {
+          if (idx === 1) {
+            throw new Error('connection reset');
+          }
+          return { content: 'fallback_final_answer' };
+        }
+      );
+      const fallbackDeltas: string[] = [];
+      const fallbackClient = new LlmClient(cfg, fallbackRunner);
+      const r2 = await fallbackClient.chatStream(msgs, null, (p: string): void => { fallbackDeltas.push(p); });
+      expect(r2.content).assertEqual('fallback_final_answer');
+      expect(fallbackRunner.streamCalls).assertEqual(3);
+      expect(fallbackRunner.messageCalls).assertEqual(2);
+      expect(fallbackDeltas.includes('fallback_final_answer')).assertTrue();
+
+      // 3) Partial delta already emitted -> must NOT retry or fall back silently.
+      const partialRunner = new FakeLlmRunner(
+        async (_idx: number, onDelta: (p: string) => void): Promise<OpenAiMessage> => {
+          onDelta('partial');
+          throw new Error('LLM HTTP: Failed to receive data from the peer');
+        },
+        async (_idx: number): Promise<OpenAiMessage> => {
+          return { content: 'should_not_run' };
+        }
+      );
+      let partialErr = '';
+      try {
+        await new LlmClient(cfg, partialRunner).chatStream(msgs, null, (_p: string): void => {});
+      } catch (e) {
+        partialErr = e instanceof Error ? e.message : String(e);
+      }
+      expect(partialErr.includes('Failed to receive data')).assertTrue();
+      expect(partialRunner.streamCalls).assertEqual(1);
+      expect(partialRunner.messageCalls).assertEqual(0);
+
+      // 4) Cancel and HTTP 4xx errors never retry and never fall back.
+      const nonRetryCases: string[] = [
+        'AGENT_LOOP_CANCELLED',
+        'LLM HTTP 400: invalid',
+        'LLM HTTP 401: bad key',
+        'LLM HTTP 403: forbidden',
+        'LLM HTTP 404: missing'
+      ];
+      for (let i = 0; i < nonRetryCases.length; i++) {
+        const expectedErr = nonRetryCases[i];
+        const nrRunner = new FakeLlmRunner(
+          async (_idx: number, _onDelta: (p: string) => void): Promise<OpenAiMessage> => {
+            throw new Error(expectedErr);
+          },
+          async (_idx: number): Promise<OpenAiMessage> => {
+            return { content: 'should_not_run' };
+          }
+        );
+        let caught = '';
+        try {
+          await new LlmClient(cfg, nrRunner).chatStream(msgs, null, (_p: string): void => {});
+        } catch (e) {
+          caught = e instanceof Error ? e.message : String(e);
+        }
+        expect(caught).assertEqual(expectedErr);
+        expect(nrRunner.streamCalls).assertEqual(1);
+        expect(nrRunner.messageCalls).assertEqual(0);
+      }
+    });
+
+    it('background_keep_alive_continuous_fallback_refresh_and_idempotent_stop', 0, async () => {
+      // 1) Continuous task happy path + refreshOnForeground + idempotent stop.
+      const okHooks = new FakeKeepAliveHooks();
+      const kaOk = new BackgroundKeepAlive(okHooks);
+      expect(await kaOk.start('yunkai-agent-loop')).assertEqual('continuous');
+      expect(kaOk.getMode()).assertEqual('continuous');
+      expect(okHooks.startCount).assertEqual(1);
+      expect(okHooks.suspendCount).assertEqual(0);
+      expect(await kaOk.refreshOnForeground()).assertEqual('continuous');
+      expect(okHooks.startCount).assertEqual(1);
+      await kaOk.stop();
+      await kaOk.stop();
+      expect(kaOk.getMode()).assertEqual('idle');
+      expect(okHooks.stopCount).assertEqual(1);
+
+      // 2) Continuous failure falls back to suspendDelay; foreground refresh upgrades to continuous when recovered.
+      const fbHooks = new FakeKeepAliveHooks();
+      fbHooks.failContinuous = true;
+      const kaFb = new BackgroundKeepAlive(fbHooks);
+      expect(await kaFb.start('yunkai-agent-loop')).assertEqual('suspend_delay');
+      expect(kaFb.getMode()).assertEqual('suspend_delay');
+      expect(kaFb.getLastError().includes('9800005')).assertTrue();
+      expect(fbHooks.suspendCount).assertEqual(1);
+      expect(kaFb.getSuspendDelayId()).assertEqual(11);
+
+      // Still failing on foreground refresh -> rotates suspendDelay cleanly.
+      expect(await kaFb.refreshOnForeground()).assertEqual('suspend_delay');
+      expect(fbHooks.suspendCount).assertEqual(2);
+      expect(fbHooks.cancelledIds.includes(11)).assertTrue();
+      expect(kaFb.getSuspendDelayId()).assertEqual(12);
+
+      // Simulate expiry callback clearing active delay id.
+      const expireCb: (() => void) | null = fbHooks.lastExpireCb;
+      if (expireCb !== null) {
+        expireCb();
+      }
+      expect(kaFb.getSuspendDelayId()).assertEqual(-1);
+      expect(kaFb.getMode()).assertEqual('idle');
+
+      // Continuous task now succeeds on foreground refresh -> upgrades to continuous.
+      fbHooks.failContinuous = false;
+      expect(await kaFb.refreshOnForeground()).assertEqual('continuous');
+      expect(kaFb.getMode()).assertEqual('continuous');
+      await kaFb.stop();
+      await kaFb.stop();
+      expect(fbHooks.stopCount).assertEqual(1);
+
+      // 3a) Stop called before queued startContinuous runs skips start/stop completely.
+      const queueHooks = new FakeKeepAliveHooks();
+      queueHooks.holdStart = true;
+      const kaQueued = new BackgroundKeepAlive(queueHooks);
+      const queuedStart = kaQueued.start('yunkai-agent-loop');
+      await kaQueued.stop();
+      await queuedStart;
+      expect(kaQueued.getMode()).assertEqual('idle');
+      expect(queueHooks.startCount).assertEqual(0);
+      expect(queueHooks.stopCount).assertEqual(0);
+
+      // 3b) Stop called while startContinuous is already in-flight cleans up once it resolves.
+      const raceHooks = new FakeKeepAliveHooks();
+      raceHooks.holdStart = true;
+      const kaRace = new BackgroundKeepAlive(raceHooks);
+      const startPromise = kaRace.start('yunkai-agent-loop');
+      await Promise.resolve();
+      const stopPromise = kaRace.stop();
+      const pendingResolve: (() => void) | null = raceHooks.pendingStartResolve;
+      if (pendingResolve !== null) {
+        pendingResolve();
+      }
+      await startPromise;
+      await stopPromise;
+      expect(kaRace.getMode()).assertEqual('idle');
+      expect(raceHooks.startCount).assertEqual(1);
+      expect(raceHooks.stopCount).assertEqual(1);
     });
   });
 }

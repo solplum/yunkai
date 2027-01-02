@@ -40,16 +40,8 @@ export class BusinessActionRouter {
     executor?: BusinessActionExecutor
   ): Promise<BusinessActionOutcome> {
     return await BusinessActionRouter.enqueue<BusinessActionOutcome>(async (): Promise<BusinessActionOutcome> => {
-      await TaskOperationRepo.ensureRecovered(ctx);
-      if (await TaskOperationRepo.isLocked(ctx)) {
-        return {
-          ok: false,
-          opId: '',
-          finalState: 'UNKNOWN',
-          detail: '存在未确认的崩溃残留操作（UNKNOWN 锁定），已禁止自动重放；请先人工核实后解锁',
-          blockedByUnknownLock: true
-        };
-      }
+      // Auto-clear stale in-flight or UNKNOWN rows so prior crashes never deadlock subsequent actions.
+      await TaskOperationRepo.resolveAllUnknown(ctx);
 
       const idempKey = req.idempotencyKey !== undefined ? req.idempotencyKey.trim() : '';
       if (idempKey !== '') {

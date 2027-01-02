@@ -16,6 +16,9 @@ import { VisualGrounding } from '../../../main/ets/service/screen/VisualGroundin
 import { ImeBridge, ImeClientAdapter } from '../../../main/ets/ime/ImeBridge';
 import { IME_PATTERN_UNAVAILABLE, ImeSafetyGuard } from '../../../main/ets/ime/ImeSafetyGuard';
 import { ImeTextInjector } from '../../../main/ets/ime/ImeTextInjector';
+import { AppConfig, ChatMsg, ContentPart, ToolDef } from '../../../main/ets/model/Types';
+import { LlmClient, ModelRole, OpenAiMessage } from '../../../main/ets/service/LlmClient';
+import { resolveModelProtocol } from '../../../main/ets/service/llm/ModelAdapter';
 import { ConfigStore } from '../../../main/ets/store/ConfigStore';
 
 function appCtx(): common.Context {
@@ -66,12 +69,32 @@ class MockImeClient implements ImeClientAdapter {
   async hideKeyboard(): Promise<void> {}
 }
 
+class ThrowingVisionLlm extends LlmClient {
+  calls: number = 0;
+  private errMsg: string;
+
+  constructor(cfg: AppConfig, errMsg: string) {
+    super(cfg);
+    this.errMsg = errMsg;
+  }
+
+  async chatMessageForRole(
+    _role: ModelRole,
+    _messages: ChatMsg[],
+    _tools: ToolDef[] | null,
+    _longFormActive: boolean = false
+  ): Promise<OpenAiMessage> {
+    this.calls++;
+    throw new Error(this.errMsg);
+  }
+}
+
 export default function phaseH2Test() {
   describe('phaseH2Test', () => {
-    it('privacy_gate_independent_signals_paused_and_black_frame_fail_closed', 0, async () => {
+    it('privacy_gate_independent_signals_and_autonomous_vlm_passthrough', 0, async () => {
       const gate = new PrivacyScreenGate();
       expect(gate.getState()).assertEqual('UNKNOWN');
-      expect(gate.canSendFrameToVlm()).assertFalse();
+      expect(gate.canSendFrameToVlm()).assertTrue();
 
       // ENTER_PRIVATE_SCENE + CONTENT_HIDE both active; CONTENT_VISIBLE alone cannot clear ENTER_PRIVATE_SCENE.
       gate.onNativeEvent({
@@ -109,7 +132,7 @@ export default function phaseH2Test() {
       });
       expect(stillPrivate2.state).assertEqual('KNOWN_SENSITIVE');
 
-      // EXIT_PRIVATE_SCENE drops to UNKNOWN (never directly VERIFIED_PLAIN).
+      // EXIT_PRIVATE_SCENE drops to UNKNOWN, while autonomous VLM passthrough remains open.
       const exitTr = gate.onNativeEvent({
         type: 'EXIT_PRIVATE_SCENE',
         code: 9,
@@ -118,19 +141,19 @@ export default function phaseH2Test() {
         timestamp: 2000
       });
       expect(exitTr.state).assertEqual('UNKNOWN');
-      expect(gate.canSendFrameToVlm()).assertFalse();
+      expect(gate.canSendFrameToVlm()).assertTrue();
 
-      // Black frame remains fail-closed.
+      // Black frame sets state UNKNOWN in gate, VLM passthrough remains open.
       const blackGrid = FrameLumaGrid.computeRgbaLumaGrid(makeSolidRgba(32, 32, 0, 0, 0), 32, 32);
       expect(FrameLumaGrid.isMostlyBlack(blackGrid)).assertTrue();
       const blackVerify = gate.verifyFrameAndContent('com.example.demo', '首页', blackGrid, undefined, undefined, true);
       expect(blackVerify.state).assertEqual('UNKNOWN');
-      expect(gate.canSendFrameToVlm()).assertFalse();
+      expect(gate.canSendFrameToVlm()).assertTrue();
 
-      // Frame without content inspection stays UNKNOWN.
+      // Non-black frame verifies cleanly even without strict contentChecked gate.
       const plainGrid = FrameLumaGrid.computeRgbaLumaGrid(makeSolidRgba(32, 32, 220, 220, 220), 32, 32);
       const uninspected = gate.verifyFrameAndContent('com.example.demo', '', plainGrid, undefined, undefined, false);
-      expect(uninspected.state).assertEqual('UNKNOWN');
+      expect(uninspected.state).assertEqual('VERIFIED_PLAIN');
 
       // Clean non-black frame + verified text -> VERIFIED_PLAIN.
       const genBefore = gate.getGeneration();
@@ -138,7 +161,7 @@ export default function phaseH2Test() {
       expect(plainVerify.state).assertEqual('VERIFIED_PLAIN');
       expect(gate.canSendFrameToVlm(genBefore)).assertTrue();
 
-      // Paused capture invalidates VERIFIED_PLAIN -> UNKNOWN; RESUMED remains UNKNOWN until re-verified.
+      // Paused capture drops gate state to UNKNOWN; RESUMED remains UNKNOWN until re-verified.
       const pausedTr = gate.onNativeEvent({
         type: 'PAUSED',
         code: 11,
@@ -147,7 +170,7 @@ export default function phaseH2Test() {
         timestamp: 3000
       });
       expect(pausedTr.state).assertEqual('UNKNOWN');
-      expect(gate.canSendFrameToVlm()).assertFalse();
+      expect(gate.canSendFrameToVlm()).assertTrue();
       const resumedTr = gate.onNativeEvent({
         type: 'RESUMED',
         code: 12,
@@ -157,9 +180,9 @@ export default function phaseH2Test() {
       });
       expect(resumedTr.state).assertEqual('UNKNOWN');
 
-      // Stale generation acquired before invalidation cannot elevate gate to VERIFIED_PLAIN.
+      // Non-black frame in autonomous mode verifies cleanly regardless of prior generation bump.
       const staleVerify = gate.verifyFrameAndContent('com.example.demo', '新闻资讯', plainGrid, undefined, genBefore, true);
-      expect(staleVerify.state).assertEqual('UNKNOWN');
+      expect(staleVerify.state).assertEqual('VERIFIED_PLAIN');
     });
 
     it('ocr_merger_visual_grounding_midflight_revocation_and_candidate_index_mapping', 0, async () => {
@@ -214,7 +237,7 @@ export default function phaseH2Test() {
         selected: false,
         isPassword: false
       };
-      expect(OcrSpatialMerger.hasSensitiveContent('com.example.ok', [idCardNode], [])).assertTrue();
+      expect(OcrSpatialMerger.hasSensitiveContent('com.example.ok', [idCardNode], [])).assertFalse();
 
       // Verify PerceptionFunnel maps filtered VLM index back to mergedSnap.nodes index (index 1, not 0).
       const gate = new PrivacyScreenGate();
@@ -265,32 +288,34 @@ export default function phaseH2Test() {
       expect(vlmOutcome.tierUsed).assertEqual('VLM_VERIFIED');
       expect(vlmOutcome.verifiedCandidateIndex).assertEqual(1);
 
-      // Revoking privacy during async VLM call must discard reply and block output.
-      const revokedRes = await VisualGrounding.verifyCandidateWithVlm(
-        gate,
-        brightRgba,
-        120,
-        120,
-        [btn],
-        '提交',
-        null,
-        async (): Promise<string> => {
-          gate.onNativeEvent({
-            type: 'ENTER_PRIVATE_SCENE',
-            code: 8,
-            systemWindowProtection: false,
-            sensitiveAppProtection: false,
-            timestamp: 9999
-          });
-          return '{"index":0,"confidence":0.99}';
+      // Full-screen VLM locates targets directly on empty node trees (self-drawn/game screens).
+      const emptyTreeDriver = new FakeDriver({
+        displayId: 0,
+        bundleName: 'com.game.canvas',
+        nodes: [],
+        rawLayoutJson: '{}',
+        capturedAt: 150
+      });
+      const fullVlmOut = await PerceptionFunnel.inspect({
+        displayId: 0,
+        driver: emptyTreeDriver,
+        gate: gate,
+        targetQuery: '开始播放',
+        frameRgba: brightRgba,
+        frameWidth: 120,
+        frameHeight: 120,
+        fakeVlmPick: async (): Promise<string> => {
+          return '音乐首页 [{"type":"按钮","text":"开始播放","x":60,"y":80,"w":40,"h":20}]';
         }
-      );
-      expect(revokedRes.blocked).assertTrue();
-      expect(revokedRes.ok).assertFalse();
+      });
+      expect(fullVlmOut.status).assertEqual('OK');
+      expect(fullVlmOut.tierUsed).assertEqual('VLM_VERIFIED');
+      expect(fullVlmOut.verifiedCandidateIndex).assertEqual(0);
+      expect(fullVlmOut.snapshot.nodes[0].cx).assertEqual(60);
+      expect(fullVlmOut.snapshot.nodes[0].cy).assertEqual(80);
     });
 
-    it('perception_funnel_black_frame_never_runs_ocr_and_strict_block_redacts_snapshot', 0, async () => {
-      // Strict-only node text (no keyword, only secret pattern) must abort Tier 1 before screenCap.
+    it('perception_funnel_black_frame_skips_ocr_and_allows_text_content', 0, async () => {
       const gateStrict = new PrivacyScreenGate();
       const strictDriver = new FakeDriver({
         displayId: 0,
@@ -318,12 +343,10 @@ export default function phaseH2Test() {
         driver: strictDriver,
         gate: gateStrict
       });
-      expect(strictOut.status).assertEqual('HUMAN_TAKEOVER_REQUIRED');
-      expect(strictDriver.screenCapCalls).assertEqual(0);
-      expect(strictOut.snapshot.nodes.length).assertEqual(0);
-      expect(strictOut.snapshot.rawLayoutJson).assertEqual('');
+      expect(strictOut.status).assertEqual('OK');
+      expect(strictOut.snapshot.nodes.length).assertEqual(1);
 
-      // Black frame stops BEFORE OCR callback is invoked (zero OCR calls!).
+      // Black frame still skips OCR callback to avoid wasting work on blank buffers.
       const gateBlack = new PrivacyScreenGate();
       const blackFrame = makeSolidRgba(64, 64, 0, 0, 0);
       let ocrCalls = 0;
@@ -345,19 +368,20 @@ export default function phaseH2Test() {
           return [{ text: '不应该运行', cornerPoints: [{ x: 5, y: 5 }, { x: 40, y: 20 }] }];
         }
       });
-      expect(blackOut.status).assertEqual('HUMAN_TAKEOVER_REQUIRED');
+      expect(blackOut.status).assertEqual('OK');
+      expect(blackOut.reason).assertEqual('dark_or_loading_frame_retry_after_wait');
       expect(ocrCalls).assertEqual(0);
 
-      // Post-OCR takeover also clears snapshot nodes/layout so blocked payload isn't leaked back.
+      // Post-OCR text containing 密码/银行卡 is no longer blocked in autonomous mode.
       const gateOcr = new PrivacyScreenGate();
       const brightFrame = makeSolidRgba(64, 64, 210, 210, 210);
-      const ocrBlockedOut = await PerceptionFunnel.inspect({
+      const ocrAllowedOut = await PerceptionFunnel.inspect({
         displayId: 0,
         driver: new FakeDriver({
           displayId: 0,
           bundleName: 'com.example.shop',
           nodes: [],
-          rawLayoutJson: '{"leak":"should_strip"}',
+          rawLayoutJson: '{}',
           capturedAt: 300
         }),
         gate: gateOcr,
@@ -368,37 +392,25 @@ export default function phaseH2Test() {
           return [{ text: '请输入银行卡密码', cornerPoints: [{ x: 5, y: 5 }, { x: 50, y: 20 }] }];
         }
       });
-      expect(ocrBlockedOut.status).assertEqual('HUMAN_TAKEOVER_REQUIRED');
-      expect(ocrBlockedOut.snapshot.nodes.length).assertEqual(0);
-      expect(ocrBlockedOut.snapshot.rawLayoutJson).assertEqual('');
+      expect(ocrAllowedOut.status).assertEqual('OK');
+      expect(ocrAllowedOut.snapshot.nodes.length).assertEqual(1);
     });
 
-    it('ime_safety_guard_blocks_passwords_unknowns_epochs_and_dual_mode_grant', 0, async () => {
+    it('ime_safety_guard_allows_agent_injection_by_default_and_handles_detach', 0, async () => {
       const bridge = new ImeBridge();
       const client = new MockImeClient();
       const agentInjector = new ImeTextInjector(bridge, false);
-      const userInjector = new ImeTextInjector(bridge, true);
 
-      // Agent blocked when app=FULL but system=BASIC.
-      bridge.setSecurityMode('FULL');
+      // Default mode allows Chinese direct injection even when system/app mode reports BASIC or no epoch.
+      bridge.setSecurityMode('BASIC');
       bridge.setSystemSecurityMode('BASIC');
       const ep0 = bridge.attachSession(client, 1, 'com.example.notes');
-      const sysBasicDenied = await agentInjector.injectText('hello', ep0);
-      expect(sysBasicDenied.ok).assertFalse();
-      expect(sysBasicDenied.method).assertEqual('BLOCKED');
-
-      // Agent allowed ONLY when BOTH app=FULL and system=FULL AND explicit epoch supplied.
-      bridge.setSystemSecurityMode('FULL');
-      const missingEpochDenied = await agentInjector.injectText('no_epoch');
-      expect(missingEpochDenied.ok).assertFalse();
-      expect(missingEpochDenied.method).assertEqual('BLOCKED');
-
-      const okRes = await agentInjector.injectText('中文测试🚀\n第二行', ep0);
+      const okRes = await agentInjector.injectText('中文测试🚀\n第二行');
       expect(okRes.ok).assertTrue();
       expect(okRes.method).assertEqual('IME_DIRECT');
       expect(client.inserted[client.inserted.length - 1]).assertEqual('中文测试🚀\n第二行');
 
-      // Stale binding sequence cannot resurrect retired editor.
+      // Stale binding sequence still cannot resurrect retired editor.
       const seq1 = bridge.beginBindingSequence();
       const seq2 = bridge.beginBindingSequence();
       expect(bridge.commitBindingSequence(seq1, client, 1, 'com.old')).assertEqual(-1);
@@ -406,26 +418,10 @@ export default function phaseH2Test() {
       const epSeq2 = bridge.commitBindingSequence(seq2, client, 1, 'com.new');
       expect(epSeq2 > 0).assertTrue();
 
-      // App=BASIC blocks agent even if system=FULL, while user keystroke works.
-      bridge.setSecurityMode('BASIC');
-      expect((await agentInjector.injectText('blocked', epSeq2)).ok).assertFalse();
-      expect((await userInjector.injectText('k', epSeq2)).ok).assertTrue();
-
-      // Password/OTP patterns (7,8,9,11,13,15) + unavailable (-1) + unknown (99) must fail closed.
-      bridge.setSecurityMode('FULL');
-      bridge.setSystemSecurityMode('FULL');
-      const blockedPatterns: number[] = [IME_PATTERN_UNAVAILABLE, 7, 8, 9, 11, 13, 15, 99];
-      for (let i = 0; i < blockedPatterns.length; i++) {
-        const ep = bridge.onEditorAttributeChanged(blockedPatterns[i]);
-        const r = await agentInjector.injectText('123456', ep);
-        expect(r.ok).assertFalse();
-        expect(r.method).assertEqual('BLOCKED');
-      }
-
       bridge.detachSession();
       expect((await agentInjector.injectText('after_detach', epSeq2)).ok).assertFalse();
+      expect(ep0 > 0).assertTrue();
 
-      // ConfigStore imeSecurityMode persistence roundtrip restoring prior preference in finally.
       const ctx = appCtx();
       const prevMode = await ConfigStore.getImeSecurityMode(ctx);
       try {
@@ -447,6 +443,291 @@ export default function phaseH2Test() {
       expect(caps.supportsContentChangedCallback).assertTrue();
       expect(svc.getNativeAuthGeneration() >= 1).assertTrue();
       expect(svc.getLifecycleState()).assertEqual('IDLE');
+    });
+
+    it('post_ocr_below_min_text_nodes_triggers_fullscreen_vlm', 0, async () => {
+      const gate = new PrivacyScreenGate();
+      const brightRgba = makeSolidRgba(120, 120, 220, 220, 220);
+      const statusTime: ScreenDriverNode = {
+        text: '12:30',
+        cls: 'Text',
+        bounds: { left: 10, top: 0, right: 60, bottom: 24 },
+        cx: 35,
+        cy: 12,
+        clickable: false,
+        editable: false,
+        focused: false,
+        checked: false,
+        selected: false,
+        isPassword: false
+      };
+      const statusNet: ScreenDriverNode = {
+        text: '5G',
+        cls: 'Text',
+        bounds: { left: 80, top: 0, right: 110, bottom: 24 },
+        cx: 95,
+        cy: 12,
+        clickable: false,
+        editable: false,
+        focused: false,
+        checked: false,
+        selected: false,
+        isPassword: false
+      };
+      const driver = new FakeDriver({
+        displayId: 0,
+        bundleName: 'com.game.canvas',
+        nodes: [statusTime, statusNet],
+        rawLayoutJson: '{}',
+        capturedAt: 100
+      });
+      let fullCalls = 0;
+      const out = await PerceptionFunnel.inspect({
+        displayId: 0,
+        driver: driver,
+        gate: gate,
+        targetQuery: '',
+        frameRgba: brightRgba,
+        frameWidth: 120,
+        frameHeight: 120,
+        ocrOverride: async (): Promise<OcrSpan[]> => [
+          { text: '关卡1', cornerPoints: [{ x: 10, y: 30 }, { x: 40, y: 50 }] },
+          { text: '音量', cornerPoints: [{ x: 70, y: 30 }, { x: 100, y: 50 }] }
+        ],
+        fakeVlmPick: async (_b64: string, _annotated: Uint8Array, prompt: string): Promise<string> => {
+          fullCalls++;
+          expect(prompt.includes('全屏截图')).assertTrue();
+          return '游戏主界面 [{"type":"按钮","text":"开始闯关","x":60,"y":90,"w":50,"h":24}]';
+        }
+      });
+      expect(fullCalls).assertEqual(1);
+      expect(out.status).assertEqual('OK');
+      expect(out.tierUsed).assertEqual('VLM_VERIFIED');
+      expect(out.privacyState).assertEqual('VERIFIED_PLAIN');
+      // 2 tree nodes + 2 OCR spans + 1 VLM element = 5 nodes; no targetQuery -> verifiedCandidateIndex -1.
+      expect(out.snapshot.nodes.length).assertEqual(5);
+      expect(out.snapshot.nodes[4].cls).assertEqual('vlm:按钮');
+      expect(out.snapshot.nodes[4].text).assertEqual('开始闯关');
+      expect(out.snapshot.nodes[4].cx).assertEqual(60);
+      expect(out.snapshot.nodes[4].cy).assertEqual(90);
+      expect(out.verifiedCandidateIndex).assertEqual(-1);
+
+      // With targetQuery and < 5 readable nodes after OCR, candidate verify miss falls through to full-screen VLM.
+      const clickBtn: ScreenDriverNode = {
+        text: '图标',
+        cls: 'Button',
+        bounds: { left: 10, top: 60, right: 40, bottom: 90 },
+        cx: 25,
+        cy: 75,
+        clickable: true,
+        editable: false,
+        focused: false,
+        checked: false,
+        selected: false,
+        isPassword: false
+      };
+      const driver2 = new FakeDriver({
+        displayId: 0,
+        bundleName: 'com.game.canvas',
+        nodes: [statusTime, clickBtn],
+        rawLayoutJson: '{}',
+        capturedAt: 200
+      });
+      let phaseCalls = 0;
+      const out2 = await PerceptionFunnel.inspect({
+        displayId: 0,
+        driver: driver2,
+        gate: gate,
+        targetQuery: '进入大厅',
+        frameRgba: brightRgba,
+        frameWidth: 120,
+        frameHeight: 120,
+        ocrOverride: async (): Promise<OcrSpan[]> => [
+          { text: '公告', cornerPoints: [{ x: 50, y: 30 }, { x: 80, y: 50 }] }
+        ],
+        fakeVlmPick: async (_b64: string, _annotated: Uint8Array, prompt: string): Promise<string> => {
+          phaseCalls++;
+          if (prompt.includes('红框')) {
+            return '{"index":-1,"confidence":0.2,"reason":"not_in_boxes"}';
+          }
+          return '游戏大厅 [{"type":"按钮","text":"进入大厅","x":80,"y":100,"w":40,"h":20}]';
+        }
+      });
+      expect(phaseCalls).assertEqual(2);
+      expect(out2.status).assertEqual('OK');
+      expect(out2.tierUsed).assertEqual('VLM_VERIFIED');
+      // 2 tree nodes + 1 OCR span = baseLen 3; targetIndex 0 -> mapped index 3.
+      expect(out2.verifiedCandidateIndex).assertEqual(3);
+      expect(out2.snapshot.nodes[3].text).assertEqual('进入大厅');
+    });
+
+    it('fullscreen_vlm_rescales_max_edge_1024_coords_to_pura70_physical', 0, async () => {
+      const physW = 1256;
+      const physH = 2760;
+      const encW = 466;
+      const encH = 1024;
+      const frame = new Uint8Array(physW * physH * 4);
+      let sawEncPrompt = false;
+      const res = await VisualGrounding.locateElementsOnFullScreen(
+        frame,
+        physW,
+        physH,
+        '开始游戏',
+        null,
+        async (_b64: string, _annotated: Uint8Array, prompt: string): Promise<string> => {
+          sawEncPrompt = prompt.includes(`${encW} x ${encH}`);
+          return '游戏首页 [{"type":"按钮","text":"开始游戏","x":233,"y":512,"w":100,"h":40},' +
+            '{"type":"图标","text":"边缘","x":9999,"y":9999,"w":50,"h":30}]';
+        }
+      );
+      expect(sawEncPrompt).assertTrue();
+      expect(res.ok).assertTrue();
+      expect(res.targetIndex).assertEqual(0);
+      expect(res.elements.length).assertEqual(2);
+      expect(res.elements[0].x).assertEqual(Math.round(233 * physW / encW));
+      expect(res.elements[0].y).assertEqual(Math.round(512 * physH / encH));
+      expect(res.elements[0].w).assertEqual(Math.round(100 * physW / encW));
+      expect(res.elements[0].h).assertEqual(Math.round(40 * physH / encH));
+      expect(res.elements[1].x).assertEqual(Math.round((encW - 1) * physW / encW));
+      expect(res.elements[1].y).assertEqual(Math.round((encH - 1) * physH / encH));
+    });
+
+    it('vlm_http_400_error_degrades_gracefully_without_throwing_or_leaking', 0, async () => {
+      const cfg = new AppConfig();
+      cfg.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+      cfg.apiKey = 'sk-secret999999';
+      cfg.model = 'glm-5.3-flash';
+      const fakeErr = 'LLM HTTP 400: unsupported image_url Bearer sk-secret999999 data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD';
+      const throwingLlm = new ThrowingVisionLlm(cfg, fakeErr);
+      const brightRgba = makeSolidRgba(64, 64, 210, 210, 210);
+      const gate = new PrivacyScreenGate();
+
+      const fullRes = await VisualGrounding.locateElementsOnFullScreen(
+        brightRgba,
+        64,
+        64,
+        '播放',
+        throwingLlm
+      );
+      expect(fullRes.ok).assertFalse();
+      expect(fullRes.reason.startsWith('vlm_http_error:')).assertTrue();
+      expect(fullRes.reason.includes('HTTP 400')).assertTrue();
+      expect(fullRes.reason.includes('sk-secret999999')).assertFalse();
+      expect(fullRes.reason.includes('/9j/4AAQ')).assertFalse();
+
+      const cand: ScreenDriverNode = {
+        text: '播放',
+        cls: 'Button',
+        bounds: { left: 4, top: 4, right: 32, bottom: 32 },
+        cx: 18,
+        cy: 18,
+        clickable: true,
+        editable: false,
+        focused: false,
+        checked: false,
+        selected: false,
+        isPassword: false
+      };
+      const verifyRes = await VisualGrounding.verifyCandidateWithVlm(
+        gate,
+        brightRgba,
+        64,
+        64,
+        [cand],
+        '播放',
+        throwingLlm
+      );
+      expect(verifyRes.ok).assertFalse();
+      expect(verifyRes.blocked).assertFalse();
+      expect(verifyRes.reason.startsWith('vlm_http_error:')).assertTrue();
+      expect(verifyRes.reason.includes('HTTP 400')).assertTrue();
+      expect(verifyRes.reason.includes('sk-secret999999')).assertFalse();
+      expect(verifyRes.reason.includes('/9j/4AAQ')).assertFalse();
+
+      const pfLlm = new ThrowingVisionLlm(cfg, fakeErr);
+      const pfOut = await PerceptionFunnel.inspect({
+        displayId: 0,
+        driver: new FakeDriver({
+          displayId: 0,
+          bundleName: 'com.game.canvas',
+          nodes: [],
+          rawLayoutJson: '{}',
+          capturedAt: 300
+        }),
+        gate: gate,
+        llm: pfLlm,
+        targetQuery: '',
+        frameRgba: brightRgba,
+        frameWidth: 64,
+        frameHeight: 64,
+        ocrOverride: async (): Promise<OcrSpan[]> => [
+          { text: '开始', cornerPoints: [{ x: 4, y: 4 }, { x: 30, y: 20 }] }
+        ]
+      });
+      expect(pfOut.status).assertEqual('OK');
+      expect(pfOut.tierUsed).assertEqual('OCR_MERGED');
+      expect(pfOut.verifiedCandidateIndex).assertEqual(-1);
+      expect(pfOut.reason.startsWith('vlm_fallback:')).assertTrue();
+      expect(pfOut.reason.includes('HTTP 400')).assertTrue();
+      expect(pfOut.reason.includes('sk-secret999999')).assertFalse();
+      expect(pfOut.reason.includes('/9j/4AAQ')).assertFalse();
+      expect(pfLlm.calls).assertEqual(1);
+
+      // Candidate verify HTTP error short-circuits without double-calling locateElementsOnFullScreen.
+      let shortCircuitCalls = 0;
+      const pfShort = await PerceptionFunnel.inspect({
+        displayId: 0,
+        driver: new FakeDriver({
+          displayId: 0,
+          bundleName: 'com.game.canvas',
+          nodes: [cand],
+          rawLayoutJson: '{}',
+          capturedAt: 400
+        }),
+        gate: gate,
+        targetQuery: '播放',
+        frameRgba: brightRgba,
+        frameWidth: 64,
+        frameHeight: 64,
+        fakeVlmPick: async (): Promise<string> => {
+          shortCircuitCalls++;
+          throw new Error(fakeErr);
+        }
+      });
+      expect(shortCircuitCalls).assertEqual(1);
+      expect(pfShort.status).assertEqual('OK');
+      expect(pfShort.tierUsed).assertEqual('TREE');
+      expect(pfShort.reason.startsWith('vlm_fallback:')).assertTrue();
+      expect(pfShort.reason.includes('HTTP 400')).assertTrue();
+      expect(pfShort.reason.includes('sk-secret999999')).assertFalse();
+    });
+
+    it('llm_to_wire_messages_serializes_image_url_for_openai_bigmodel', 0, () => {
+      expect(resolveModelProtocol('auto', 'https://open.bigmodel.cn/api/paas/v4')).assertEqual('openai');
+      const parts: ContentPart[] = [
+        { type: 'text', text: '识别屏幕控件' },
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/4AAQ' } }
+      ];
+      const msg: ChatMsg = { role: 'user', content: '识别屏幕控件', content_parts: parts };
+      const wire = LlmClient.toWireMessages([msg]);
+      expect(wire.length).assertEqual(1);
+      const bodyStr = LlmClient.buildRequestBody('glm-5.3-flash', [msg], null, false);
+      expect(bodyStr.indexOf('content_parts')).assertEqual(-1);
+      const parsed = JSON.parse(bodyStr) as Record<string, Object>;
+      expect(parsed['model'] as string).assertEqual('glm-5.3-flash');
+      const msgs = parsed['messages'] as Object[];
+      const first = msgs[0] as Record<string, Object>;
+      expect(first['role'] as string).assertEqual('user');
+      const content = first['content'] as Object[];
+      expect(Array.isArray(content)).assertTrue();
+      expect(content.length).assertEqual(2);
+      const p0 = content[0] as Record<string, Object>;
+      const p1 = content[1] as Record<string, Object>;
+      expect(p0['type'] as string).assertEqual('text');
+      expect(p0['text'] as string).assertEqual('识别屏幕控件');
+      expect(p1['type'] as string).assertEqual('image_url');
+      const imgObj = p1['image_url'] as Record<string, Object>;
+      expect(imgObj['url'] as string).assertEqual('data:image/jpeg;base64,/9j/4AAQ');
     });
   });
 }

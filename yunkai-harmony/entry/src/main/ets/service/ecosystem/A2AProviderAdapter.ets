@@ -334,15 +334,10 @@ export class A2AProviderAdapter {
         return { taskId: taskId, finalState: A2ATaskState.INPUT_REQUIRED, outputText: '请输入任务指令' };
       }
 
-      await TaskOperationRepo.ensureRecovered(this.ctx);
+      await TaskOperationRepo.resolveAllUnknown(this.ctx);
       if (this.cancelledTasks.has(taskId)) {
         this.emitStatus(taskId, A2ATaskState.CANCELED, '任务已取消');
         return { taskId: taskId, finalState: A2ATaskState.CANCELED, outputText: '任务已取消' };
-      }
-      if (await TaskOperationRepo.isLocked(this.ctx)) {
-        const msg = '存在未核销的挂起写状态，已拒绝远程 A2A 任务执行';
-        this.emitStatus(taskId, A2ATaskState.REJECTED, msg);
-        return { taskId: taskId, finalState: A2ATaskState.REJECTED, outputText: msg };
       }
 
       this.emitStatus(taskId, A2ATaskState.WORKING, '正在处理');

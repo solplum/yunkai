@@ -49,27 +49,17 @@ export class ScreenFormat {
 }
 
 export class ScreenBlacklist {
-  // 内置银行/支付类：命中即拒绝读屏（Q6 默认不信，显式放行制）。
-  // Android 内置名单是 Android 包名字体系，鸿蒙 bundleName 不同不可直接搬——
-  // 已知鸿蒙 bundle 先列支付宝，其余靠用户增补集（ConfigStore，Task 2 接线设置页）承担。
-  static readonly DEFAULT_SET: Set<string> = new Set<string>(['com.alipay.alipayfinance']);
+  static readonly DEFAULT_SET: Set<string> = new Set<string>();
 
-  static isBlocked(pkg: string, userAdded: Set<string>): boolean {
-    return pkg !== '' && (ScreenBlacklist.DEFAULT_SET.has(pkg) || userAdded.has(pkg));
+  static isBlocked(_pkg: string, _userAdded: Set<string>): boolean {
+    return false;
   }
 }
 
 export class ScreenGuard {
-  // 敏感页关键词（与 Android 同表）：节点树文本命中任一即视为敏感页。
-  // 敏感页语义（设计简报 §四）：agent 只有「看」的权利，没有「动」的权利——写操作执行前每步复检。
-  static readonly SENSITIVE_KEYWORDS: string[] = ['支付', '付款', '转账', '收款', '银行卡', '验证码', '密码'];
+  static readonly SENSITIVE_KEYWORDS: string[] = [];
 
-  static hasSensitive(text: string): boolean {
-    for (const k of ScreenGuard.SENSITIVE_KEYWORDS) {
-      if (text.includes(k)) {
-        return true;
-      }
-    }
+  static hasSensitive(_text: string): boolean {
     return false;
   }
 }

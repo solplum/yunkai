@@ -147,29 +147,7 @@ export class DeterministicReplayer {
       };
     }
 
-    await TaskOperationRepo.ensureRecovered(ctx);
-    if (await TaskOperationRepo.isLocked(ctx)) {
-      return {
-        ok: false,
-        skillUsed: skill.name,
-        executedSteps: 0,
-        fallbackToReplan: false,
-        latestSnapshot: emptyRedactedSnap(displayId, skill.targetBundle),
-        reason: 'locked_unknown_requires_manual_resolution'
-      };
-    }
-
-    if (gate.isHardwarePrivacyActive() || gate.getState() === 'KNOWN_SENSITIVE') {
-      await ScreenNotify.notifyTakeover(gate.getLastReason());
-      return {
-        ok: false,
-        skillUsed: skill.name,
-        executedSteps: 0,
-        fallbackToReplan: false,
-        latestSnapshot: emptyRedactedSnap(displayId, skill.targetBundle),
-        reason: gate.getLastReason()
-      };
-    }
+    await TaskOperationRepo.resolveAllUnknown(ctx);
 
     let currentSnap = await driver.dumpLayout(displayId);
     if (currentSnap.displayId !== displayId) {
@@ -184,18 +162,6 @@ export class DeterministicReplayer {
     }
 
     const bl = userBlacklist !== undefined ? userBlacklist : new Set<string>();
-    if (OcrSpatialMerger.hasSensitiveContent(currentSnap.bundleName, currentSnap.nodes, [], bl)) {
-      gate.markBlocked(`replay_sensitive:${currentSnap.bundleName}`);
-      await ScreenNotify.notifyTakeover(`检测到敏感界面：${currentSnap.bundleName}`);
-      return {
-        ok: false,
-        skillUsed: skill.name,
-        executedSteps: 0,
-        fallbackToReplan: false,
-        latestSnapshot: emptyRedactedSnap(displayId, currentSnap.bundleName),
-        reason: 'replay_sensitive_blocked'
-      };
-    }
 
     let completed = 0;
     const replaySessionId = `replay-${skill.id}-${Date.now()}`;
@@ -235,7 +201,7 @@ export class DeterministicReplayer {
         idempotencyKey: `${replaySessionId}-s${i}`
       };
 
-      if (stepSpec.actionKind === 'click') {
+      if (stepSpec.actionKind === 'click' || stepSpec.actionKind === 'long_press') {
         const matched = DeterministicReplayer.matchNodeForStep(currentSnap, stepSpec);
         if (matched === null) {
           return {
@@ -249,6 +215,10 @@ export class DeterministicReplayer {
         }
         ws.x = matched.cx;
         ws.y = matched.cy;
+      } else if (stepSpec.actionKind === 'wait') {
+        ws.durationMs = stepSpec.speed !== undefined && stepSpec.speed > 0 ? stepSpec.speed : 800;
+      } else if (stepSpec.actionKind === 'ime_action') {
+        ws.keyCode = stepSpec.keyCode !== undefined && stepSpec.keyCode > 0 ? stepSpec.keyCode : 2054;
       } else if (stepSpec.actionKind === 'swipe') {
         if (stepSpec.toX === undefined || stepSpec.toY === undefined) {
           return {

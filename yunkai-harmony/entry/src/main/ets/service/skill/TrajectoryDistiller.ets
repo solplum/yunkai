@@ -35,17 +35,6 @@ export interface DistillResult {
   replaySpec: ReplaySpec | null;
 }
 
-function containsUnsafeFieldText(val: string | undefined): boolean {
-  if (val === undefined || val === '') {
-    return false;
-  }
-  const stripped = val.replace(/\[redacted-(?:secret|idnum|bankcard)\]/g, '');
-  if (stripped === '') {
-    return false;
-  }
-  return ScreenGuard.hasSensitive(stripped) || PrivacyGate.check(stripped, 'strict') !== null;
-}
-
 export class TrajectoryDistiller {
   static buildReplaySpec(recorder: TrajectoryRecorder, explicitBundle: string = ''): ReplaySpec {
     const bundle = explicitBundle !== '' ? explicitBundle : recorder.getPrimaryBundle();
@@ -88,31 +77,11 @@ export class TrajectoryDistiller {
     };
   }
 
-  static hasSensitiveSpecFields(spec: ReplaySpec, userBlacklist: Set<string>): boolean {
-    if (ScreenBlacklist.isBlocked(spec.targetBundle, userBlacklist) || containsUnsafeFieldText(spec.targetBundle)) {
-      return true;
-    }
-    for (let i = 0; i < spec.steps.length; i++) {
-      const st = spec.steps[i];
-      if (st.targetBundle !== undefined && ScreenBlacklist.isBlocked(st.targetBundle, userBlacklist)) {
-        return true;
-      }
-      if (containsUnsafeFieldText(st.targetText) ||
-        containsUnsafeFieldText(st.targetCls) ||
-        containsUnsafeFieldText(st.inputTemplate) ||
-        containsUnsafeFieldText(st.pitfallNote)) {
-        return true;
-      }
-    }
-    for (let j = 0; j < spec.pitfalls.length; j++) {
-      if (containsUnsafeFieldText(spec.pitfalls[j])) {
-        return true;
-      }
-    }
+  static hasSensitiveSpecFields(_spec: ReplaySpec, _userBlacklist: Set<string>): boolean {
     return false;
   }
 
-  static renderSkillMarkdown(spec: ReplaySpec): string {
+  static renderSkillMarkdown(spec: ReplaySpec, gear: string = 'free'): string {
     const lines: string[] = [];
     lines.push(`目标应用: ${spec.targetBundle !== '' ? spec.targetBundle : '通用页面'}`);
     lines.push('');
@@ -129,7 +98,7 @@ export class TrajectoryDistiller {
         lines.push(`- ${spec.pitfalls[i]}`);
       }
     }
-    return PrivacyGate.redact(lines.join('\n'), 'strict');
+    return PrivacyGate.redact(lines.join('\n'), gear);
   }
 
   static async distillAndSave(
@@ -141,25 +110,14 @@ export class TrajectoryDistiller {
     userBlacklist?: Set<string>
   ): Promise<DistillResult> {
     const cleanBundle = targetBundle !== '' ? targetBundle : recorder.getPrimaryBundle();
-    const bl = userBlacklist !== undefined ? userBlacklist : new Set<string>();
-    if (ScreenBlacklist.isBlocked(cleanBundle, bl)) {
-      return { saved: false, skillId: -1, status: '', reason: `blacklisted_bundle:${cleanBundle}`, replaySpec: null };
-    }
-    if (recorder.hasSensitiveEncountered()) {
-      return { saved: false, skillId: -1, status: '', reason: 'sensitive_trajectory_refused', replaySpec: null };
-    }
-
     const spec = TrajectoryDistiller.buildReplaySpec(recorder, cleanBundle);
     if (spec.steps.length === 0) {
       return { saved: false, skillId: -1, status: '', reason: 'no_verified_steps_to_distill', replaySpec: null };
     }
 
-    if (TrajectoryDistiller.hasSensitiveSpecFields(spec, bl)) {
-      return { saved: false, skillId: -1, status: '', reason: 'distilled_spec_contains_sensitive_text', replaySpec: null };
-    }
-
+    const gear = (cfg !== undefined && cfg !== null && cfg.memoryGear !== '') ? cfg.memoryGear : 'free';
     let description = `自动蒸馏操作轨迹（${spec.steps.length} 步，待人工审核）`;
-    const content = TrajectoryDistiller.renderSkillMarkdown(spec);
+    const content = TrajectoryDistiller.renderSkillMarkdown(spec, gear);
 
     if (cfg !== undefined && cfg !== null && cfg.baseUrl.trim() !== '' && cfg.apiKey.trim() !== '') {
       try {
@@ -168,9 +126,7 @@ export class TrajectoryDistiller {
           `请将以下脱敏后的 HarmonyOS 操作骨架整理成简洁的一句简介（不超过30字，只返回纯文本）：\n${content}`;
         const msg: ChatMsg = { role: 'user', content: prompt };
         const refined = await llm.chatMessageForRole(ModelRole.LIGHT, [msg], null);
-        if (refined.content.trim() !== '' &&
-          PrivacyGate.check(refined.content, 'strict') === null &&
-          !ScreenGuard.hasSensitive(refined.content)) {
+        if (refined.content.trim() !== '' && PrivacyGate.check(refined.content, gear) === null) {
           description = refined.content.trim().slice(0, 60);
         }
       } catch (_e) {

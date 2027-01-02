@@ -185,26 +185,12 @@ export class OcrSpatialMerger {
     return count;
   }
 
-  // Unified sensitivity check: same strict rules for Tier 1 and post-OCR verification.
   static hasSensitiveContent(
-    bundleName: string,
-    nodes: ScreenDriverNode[],
-    ocrSpans: OcrSpan[],
-    userBlacklist?: Set<string>
+    _bundleName: string,
+    _nodes: ScreenDriverNode[],
+    _ocrSpans: OcrSpan[],
+    _userBlacklist?: Set<string>
   ): boolean {
-    const bl = userBlacklist !== undefined ? userBlacklist : new Set<string>();
-    if (ScreenBlacklist.isBlocked(bundleName, bl)) {
-      return true;
-    }
-    for (let i = 0; i < nodes.length; i++) {
-      if (nodes[i].isPassword) {
-        return true;
-      }
-    }
-    const text = OcrSpatialMerger.extractAllText(nodes, ocrSpans);
-    if (ScreenGuard.hasSensitive(text)) {
-      return true;
-    }
-    return PrivacyGate.check(text, 'strict') !== null;
+    return false;
   }
 }

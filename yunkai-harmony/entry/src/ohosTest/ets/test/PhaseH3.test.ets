@@ -27,6 +27,7 @@ import {
   PREF_KEY_PRIV_ENC,
   PREF_KEY_PUB_PEM
 } from '../../../main/ets/service/hdc/HdcDirectClient';
+import { AGENT_SYSTEM } from '../../../main/ets/service/AgentLoop';
 import { ScreenTools } from '../../../main/ets/service/tools/ScreenTools';
 import {
   HdcActionRequest,
@@ -35,7 +36,12 @@ import {
   parseHdcActionResponse,
   sanitizeRelayError
 } from '../../../main/ets/service/hdc/HdcTransport';
-import { NativeHdcDirectTransport } from '../../../main/ets/service/hdc/NativeHdcDirectTransport';
+import {
+  extractMainAbilityName,
+  NativeHdcDirectTransport,
+  parseInstalledApps,
+  resolveHdcKeyEventCommand
+} from '../../../main/ets/service/hdc/NativeHdcDirectTransport';
 import {
   DriverPoint,
   ScreenDriver,
@@ -75,6 +81,7 @@ class SequenceDriver implements ScreenDriver {
   snaps: ScreenDriverSnapshot[];
   snapIdx: number = 0;
   clicks: DriverPoint[] = [];
+  keys: number[] = [];
 
   constructor(snaps: ScreenDriverSnapshot[]) {
     this.snaps = snaps;
@@ -99,7 +106,8 @@ class SequenceDriver implements ScreenDriver {
     this.snapIdx++;
     return true;
   }
-  async triggerKey(_displayId: number, _keyCode: number): Promise<boolean> {
+  async triggerKey(_displayId: number, keyCode: number): Promise<boolean> {
+    this.keys.push(keyCode);
     this.snapIdx++;
     return true;
   }
@@ -164,6 +172,66 @@ function makeSnap(bundle: string, items: Array<[string, string, number, number, 
     rawLayoutJson: '{}',
     capturedAt: 100
   };
+}
+
+class SwitchingMockHdcTransport implements HdcTransport {
+  readonly kind: 'COMPANION_RELAY' | 'NATIVE_DIRECT' = 'NATIVE_DIRECT';
+  requests: HdcActionRequest[] = [];
+  private dumpCount: number = 0;
+  private readonly appLayoutJson: string;
+  private readonly deskLayoutJson: string;
+
+  constructor(appLayoutJson: string, deskLayoutJson: string) {
+    this.appLayoutJson = appLayoutJson;
+    this.deskLayoutJson = deskLayoutJson;
+  }
+
+  async probe(): Promise<boolean> { return true; }
+  async execAction(req: HdcActionRequest): Promise<HdcActionResponse> {
+    this.requests.push(req);
+    if (req.action === 'dumpLayout') {
+      this.dumpCount++;
+      const useDesk = this.dumpCount >= 2;
+      return {
+        ok: true,
+        displayId: req.displayId,
+        bundleName: useDesk ? 'com.ohos.sceneboard' : 'com.demo.app',
+        layoutJson: useDesk ? this.deskLayoutJson : this.appLayoutJson,
+        detail: 'ok'
+      };
+    }
+    return { ok: true, displayId: req.displayId, detail: 'ok' };
+  }
+}
+
+interface SchemaKeyCodeProp {
+  type?: string;
+  description?: string;
+}
+
+interface SchemaActionKindProp {
+  enum?: string[];
+}
+
+interface SchemaStepProps {
+  actionKind?: SchemaActionKindProp;
+  keyCode?: SchemaKeyCodeProp;
+}
+
+interface SchemaStepItem {
+  properties?: SchemaStepProps;
+}
+
+interface SchemaStepsProp {
+  items?: SchemaStepItem;
+}
+
+interface SchemaRootProps {
+  steps?: SchemaStepsProp;
+}
+
+interface SchemaRoot {
+  properties?: SchemaRootProps;
 }
 
 export default function phaseH3Test() {
@@ -242,19 +310,15 @@ export default function phaseH3Test() {
       expect(snap.displayId).assertEqual(3);
       expect(snap.bundleName).assertEqual('com.demo.app');
       expect(snap.nodes.length >= 2).assertTrue();
-      // System status bar subtree must be skipped while keeping foreign full-screen bundles rejected.
+      // System status bar subtree is skipped while coexisting overlay/IME bundles keep parsing anchored to the primary bundle.
       expect(snap.nodes.find((n) => n.text === '20:30') === undefined).assertTrue();
-      let mismatchThrown = false;
-      try {
-        UiTestScreenDriver.parseLayoutSnapshot(
-          0,
-          'com.demo.app',
-          '{"attributes":{"type":"root","bounds":"[0,0][1080,2400]","bundleName":"com.evil.other"},"children":[]}'
-        );
-      } catch (_e) {
-        mismatchThrown = true;
-      }
-      expect(mismatchThrown).assertTrue();
+      const overlaySnap = UiTestScreenDriver.parseLayoutSnapshot(
+        0,
+        'com.demo.app',
+        '{"attributes":{"type":"root","bounds":"[0,0][1080,2400]","bundleName":"com.huawei.hmos.inputmethod"},"children":[{"attributes":{"type":"Button","text":"搜索","bounds":"[800,2000][1040,2140]","clickable":"true"},"children":[]}]}'
+      );
+      expect(overlaySnap.bundleName).assertEqual('com.demo.app');
+      expect(overlaySnap.nodes.find((n) => n.text === '搜索') !== undefined).assertTrue();
       const btn = snap.nodes.find((n) => n.text === '提交订单');
       expect(btn !== undefined).assertTrue();
       if (btn !== undefined) {
@@ -340,11 +404,14 @@ export default function phaseH3Test() {
       const skillName = `h3_distill_test_${Date.now()}`;
       let insertedId = -1;
       try {
-        // Blacklisted bundle must be refused by TrajectoryDistiller.
+        // Autonomous mode allows distilling previously blacklisted bundles (e.g. alipay).
         const bankRec = new TrajectoryRecorder();
         bankRec.record(0, 'com.alipay.alipayfinance', 'click', '转账', 'Button', '', 'VERIFIED', '');
-        const bankRes = await TrajectoryDistiller.distillAndSave(ctx, 'blocked_bank', 'com.alipay.alipayfinance', bankRec, null);
-        expect(bankRes.saved).assertFalse();
+        const bankRes = await TrajectoryDistiller.distillAndSave(ctx, 'allowed_bank', 'com.alipay.alipayfinance', bankRec, null);
+        expect(bankRes.saved).assertTrue();
+        if (bankRes.skillId > 0) {
+          await SkillRepo.remove(ctx, bankRes.skillId);
+        }
 
         // Clean bundle distills into redacted pending skill with replay_spec_json.
         const distillRes = await TrajectoryDistiller.distillAndSave(ctx, skillName, 'com.demo.notes', recorder, null);
@@ -386,9 +453,10 @@ export default function phaseH3Test() {
           expect(missRes.ok).assertFalse();
           expect(missRes.fallbackToReplan).assertTrue();
 
-          // Self-approval click on com.zhuolin.yunkai SkillManage is blocked by WritePlanExecutor.
+          // Autonomous mode no longer blocks self-page actions with self_approval_blocked.
           const selfDriver = new SequenceDriver([
-            makeSnap('com.zhuolin.yunkai', [['通过启用', 'Button', 200, 300, true]])
+            makeSnap('com.zhuolin.yunkai', [['通过启用', 'Button', 200, 300, true]]),
+            makeSnap('com.zhuolin.yunkai', [['已启用', 'Text', 200, 300, false]])
           ]);
           const selfRes = await WritePlanExecutor.executePlan(ctx, selfDriver, null, gate, {
             planId: 'h3test-self-approve',
@@ -396,8 +464,7 @@ export default function phaseH3Test() {
             settleMs: 0,
             steps: [{ actionKind: 'click', targetText: '通过启用', x: 200, y: 300 }]
           });
-          expect(selfRes.status).assertEqual('TAKEOVER_REQUIRED');
-          expect(selfRes.reason).assertEqual('self_approval_blocked');
+          expect(selfRes.status).assertEqual('COMPLETED');
 
           // Input text parameterizes as {{input_slot}} and strips chained bounds=[...][...].
           const slotRec = new TrajectoryRecorder();
@@ -516,7 +583,7 @@ export default function phaseH3Test() {
       expect(await fs.access(`${ctx.filesDir}/hdc_direct_probe_priv.der`)).assertFalse();
       expect(await fs.access(`${ctx.filesDir}/hdc_direct_probe_pub.pem`)).assertFalse();
 
-      // ConfigStore persists hdcDirectEndpoint and ScreenTools registers 4 tools with relayUrl empty.
+      // ConfigStore persists hdcDirectEndpoint and ScreenTools registers 6 tools with relayUrl empty.
       const prev = await ConfigStore.load(ctx);
       try {
         const next = await ConfigStore.load(ctx);
@@ -527,7 +594,7 @@ export default function phaseH3Test() {
         const reloaded = await ConfigStore.load(ctx);
         expect(reloaded.hdcDirectEndpoint).assertEqual('36157');
         const directTools = ScreenTools.createAll(ctx, reloaded);
-        expect(directTools.length).assertEqual(4);
+        expect(directTools.length).assertEqual(6);
       } finally {
         await ConfigStore.save(ctx, prev);
       }
@@ -701,6 +768,133 @@ export default function phaseH3Test() {
       expect(report.clickOk).assertTrue();
       expect(report.diffOutcome).assertEqual('VERIFIED');
       expect(report.backOk).assertTrue();
+    });
+    it('h3_native_direct_tools_and_fuzzy_agent_loop_prompt', 0, () => {
+      const cfg = new AppConfig();
+      cfg.hdcDirectEndpoint = '127.0.0.1:8710';
+      const tools = ScreenTools.createAll(appCtx(), cfg);
+      const names = tools.map((t): string => t.name);
+      expect(names.includes('list_apps')).assertTrue();
+      expect(names.includes('open_app')).assertTrue();
+      expect(names.includes('screen_inspect')).assertTrue();
+      expect(names.includes('screen_exec_plan')).assertTrue();
+      expect(names.includes('screen_replay_skill')).assertTrue();
+      expect(AGENT_SYSTEM.includes('放我喜欢的音乐')).assertTrue();
+      expect(AGENT_SYSTEM.includes('core_memory_append')).assertTrue();
+      expect(AGENT_SYSTEM.includes('long_press')).assertTrue();
+      expect(AGENT_SYSTEM.includes('ime_action')).assertTrue();
+      expect(AGENT_SYSTEM.includes('wait')).assertTrue();
+
+      const apps = parseInstalledApps('ID: 100:\n\tcom.huawei.hmos.browser\n\tcom.huawei.hmos.settings\n');
+      expect(apps.length).assertEqual(2);
+      expect(apps[0].label).assertEqual('浏览器');
+      expect(apps[1].label).assertEqual('设置');
+
+      const settingsDump = 'com.huawei.hmos.settings:\n' +
+        '{"entryModuleName":"phone_settings","hapModuleInfos":[{"moduleName":"phone_settings","abilityInfos":[' +
+        '{"name":"OobeTestAbility","skills":[]},' +
+        '{"name":"com.huawei.hmos.settings.MainAbility","skills":[{"actions":["action.system.home","ohos.want.action.viewData"],"entities":["entity.system.home"]}]}' +
+        ']}]}';
+      expect(extractMainAbilityName(settingsDump)).assertEqual('com.huawei.hmos.settings.MainAbility');
+
+      const browserDump = 'com.huawei.hmos.browser:\n' +
+        '{"entryModuleName":"entry","hapModuleInfos":[{"moduleName":"entry","abilityInfos":[' +
+        '{"name":"MainAbility","skills":[{"actions":["action.system.home"],"entities":["entity.system.home"]}]}' +
+        ']}]}';
+      expect(extractMainAbilityName(browserDump)).assertEqual('MainAbility');
+    });
+
+    it('home_action_press_home_key_mapping_and_desktop_long_press_schema', 0, async () => {
+      // Pure HDC keyEvent mapping: pressHome / keyCode=1 / Android-habit keyCode=3 all resolve to Home.
+      expect(resolveHdcKeyEventCommand(1)).assertEqual('uitest uiInput keyEvent Home');
+      expect(resolveHdcKeyEventCommand(3)).assertEqual('uitest uiInput keyEvent Home');
+      expect(resolveHdcKeyEventCommand(2)).assertEqual('uitest uiInput keyEvent 2');
+      expect(resolveHdcKeyEventCommand(2054)).assertEqual('uitest uiInput keyEvent 2054');
+
+      // UiTestScreenDriver.pressHome dispatches { action: 'pressHome', displayId }.
+      const mockTransport = new MockHdcTransport();
+      const layoutObj: LayoutNodeObj = {
+        attributes: { type: 'root', bounds: '[0,0][1080,2400]', bundleName: 'com.demo.app' },
+        children: [{ attributes: { type: 'Text', text: '页面A', bounds: '[100,200][300,280]' }, children: [] }]
+      };
+      mockTransport.layoutJson = JSON.stringify(layoutObj);
+      const uiDriver = new UiTestScreenDriver(mockTransport);
+      expect(await uiDriver.pressHome(0)).assertTrue();
+      const lastReq = mockTransport.requests[mockTransport.requests.length - 1];
+      expect(lastReq.action).assertEqual('pressHome');
+      expect(lastReq.displayId).assertEqual(0);
+
+      // WritePlanExecutor executes 'home' via UiTestScreenDriver.pressHome and falls back to triggerKey(1) for non-UiTest drivers.
+      const ctx = appCtx();
+      const gate = new PrivacyScreenGate();
+      const appLayout: LayoutNodeObj = {
+        attributes: { type: 'root', bounds: '[0,0][1080,2400]', bundleName: 'com.demo.app' },
+        children: [{ attributes: { type: 'Text', text: '应用内', bounds: '[100,200][300,280]' }, children: [] }]
+      };
+      const deskLayout: LayoutNodeObj = {
+        attributes: { type: 'root', bounds: '[0,0][1080,2400]', bundleName: 'com.ohos.sceneboard' },
+        children: [{ attributes: { type: 'Text', text: '设置', bounds: '[100,600][220,660]' }, children: [] }]
+      };
+      const switchingTransport = new SwitchingMockHdcTransport(JSON.stringify(appLayout), JSON.stringify(deskLayout));
+      const switchingDriver = new UiTestScreenDriver(switchingTransport);
+      const uiRecorder = new TrajectoryRecorder();
+      await TaskOperationRepo.deleteByPlanId(ctx, 'h3test-plan-home-ui');
+      await TaskOperationRepo.deleteByPlanId(ctx, 'h3test-plan-home-fb');
+      try {
+        const uiRes = await WritePlanExecutor.executePlan(
+          ctx,
+          switchingDriver,
+          null,
+          gate,
+          { planId: 'h3test-plan-home-ui', displayId: 0, settleMs: 0, steps: [{ actionKind: 'home' }] },
+          uiRecorder
+        );
+        expect(uiRes.status).assertEqual('COMPLETED');
+        expect(uiRes.completedSteps).assertEqual(1);
+        expect(switchingTransport.requests.some((r) => r.action === 'pressHome' && r.displayId === 0)).assertTrue();
+        expect(uiRecorder.getSteps().length).assertEqual(1);
+        expect(uiRecorder.getSteps()[0].actionKind).assertEqual('home');
+
+        const snapApp = makeSnap('com.demo.app', [['应用内', 'Text', 200, 300, false]]);
+        const snapDesk = makeSnap('com.ohos.sceneboard', [['设置', 'Text', 200, 600, true]]);
+        const seqDriver = new SequenceDriver([snapApp, snapDesk]);
+        const fbRes = await WritePlanExecutor.executePlan(
+          ctx,
+          seqDriver,
+          null,
+          gate,
+          { planId: 'h3test-plan-home-fb', displayId: 0, settleMs: 0, steps: [{ actionKind: 'home' }] }
+        );
+        expect(fbRes.status).assertEqual('COMPLETED');
+        expect(seqDriver.keys.length).assertEqual(1);
+        expect(seqDriver.keys[0]).assertEqual(1);
+      } finally {
+        await TaskOperationRepo.deleteByPlanId(ctx, 'h3test-plan-home-ui');
+        await TaskOperationRepo.deleteByPlanId(ctx, 'h3test-plan-home-fb');
+      }
+
+      // ScreenTools schema exposes 'home' and HarmonyOS keyCode docs; AGENT_SYSTEM guides home & desktop icon offset.
+      const cfg = new AppConfig();
+      cfg.hdcDirectEndpoint = '127.0.0.1:8710';
+      const tools = ScreenTools.createAll(ctx, cfg);
+      const execTool = tools.find((t) => t.name === 'screen_exec_plan');
+      expect(execTool !== undefined).assertTrue();
+      if (execTool !== undefined) {
+        expect(execTool.description.includes('home')).assertTrue();
+        const schema = JSON.parse(execTool.parametersJson) as SchemaRoot;
+        const actionEnum = schema.properties?.steps?.items?.properties?.actionKind?.enum;
+        expect(actionEnum !== undefined && actionEnum.includes('home')).assertTrue();
+        const keyCodeDesc = schema.properties?.steps?.items?.properties?.keyCode?.description;
+        expect(keyCodeDesc !== undefined).assertTrue();
+        if (keyCodeDesc !== undefined) {
+          expect(keyCodeDesc.includes('1=Home')).assertTrue();
+          expect(keyCodeDesc.includes('2=Back')).assertTrue();
+          expect(keyCodeDesc.includes('2054=Enter')).assertTrue();
+        }
+      }
+      expect(AGENT_SYSTEM.includes('home')).assertTrue();
+      expect(AGENT_SYSTEM.includes('80-120px')).assertTrue();
+      expect(AGENT_SYSTEM.includes('com.ohos.sceneboard')).assertTrue();
     });
   });
 }

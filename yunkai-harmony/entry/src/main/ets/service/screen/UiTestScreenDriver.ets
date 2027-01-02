@@ -138,6 +138,14 @@ export class UiTestScreenDriver implements ScreenDriver {
     return resp.ok && resp.displayId === displayId;
   }
 
+  async pressHome(displayId: number): Promise<boolean> {
+    assertValidDisplayId(displayId);
+    this.lastActionUncertain = false;
+    const resp = await this.transport.execAction({ action: 'pressHome', displayId: displayId });
+    this.lastActionUncertain = resp.uncertain === true;
+    return resp.ok && resp.displayId === displayId;
+  }
+
   async triggerKey(displayId: number, keyCode: number): Promise<boolean> {
     assertValidDisplayId(displayId);
     this.lastActionUncertain = false;
@@ -148,6 +156,64 @@ export class UiTestScreenDriver implements ScreenDriver {
     });
     this.lastActionUncertain = resp.uncertain === true;
     return resp.ok && resp.displayId === displayId;
+  }
+
+  async longPressAt(displayId: number, x: number, y: number): Promise<boolean> {
+    assertValidDisplayId(displayId);
+    this.lastActionUncertain = false;
+    const resp = await this.transport.execAction({
+      action: 'longPress',
+      displayId: displayId,
+      x: Math.round(x),
+      y: Math.round(y)
+    });
+    this.lastActionUncertain = resp.uncertain === true;
+    return resp.ok && resp.displayId === displayId;
+  }
+
+  async inputTextAt(displayId: number, x: number, y: number, text: string): Promise<boolean> {
+    assertValidDisplayId(displayId);
+    this.lastActionUncertain = false;
+    const resp = await this.transport.execAction({
+      action: 'inputText',
+      displayId: displayId,
+      x: Math.round(x),
+      y: Math.round(y),
+      text: text
+    });
+    this.lastActionUncertain = resp.uncertain === true;
+    return resp.ok && resp.displayId === displayId;
+  }
+
+  async inputTextFocused(displayId: number, text: string): Promise<boolean> {
+    assertValidDisplayId(displayId);
+    this.lastActionUncertain = false;
+    const resp = await this.transport.execAction({
+      action: 'inputText',
+      displayId: displayId,
+      text: text
+    });
+    this.lastActionUncertain = resp.uncertain === true;
+    return resp.ok && resp.displayId === displayId;
+  }
+
+  async listApps(): Promise<string> {
+    const resp = await this.transport.execAction({ action: 'listApps', displayId: 0 });
+    if (!resp.ok) {
+      throw new Error(`listApps failed: ${resp.detail}`);
+    }
+    return resp.appsJson !== undefined ? resp.appsJson : '[]';
+  }
+
+  async openApp(bundleName: string): Promise<boolean> {
+    this.lastActionUncertain = false;
+    const resp = await this.transport.execAction({
+      action: 'openApp',
+      displayId: 0,
+      bundleName: bundleName.trim()
+    });
+    this.lastActionUncertain = resp.uncertain === true;
+    return resp.ok;
   }
 
   static parseLayoutSnapshot(displayId: number, bundleName: string, rawLayoutJson: string): ScreenDriverSnapshot {
@@ -172,11 +238,10 @@ export class UiTestScreenDriver implements ScreenDriver {
         if (isSystemStatusBar) {
           return;
         }
-        if (resolvedBundle === '' && attrBundle !== '') {
+        if (resolvedBundle === '' && attrBundle !== '' && attrBundle !== 'com.ohos.sceneboard') {
           resolvedBundle = attrBundle;
-        } else if (resolvedBundle !== '' && attrBundle !== '' && attrBundle !== resolvedBundle) {
-          throw new Error(`layout_bundle_mismatch:${resolvedBundle}!=${attrBundle}`);
         }
+        // Keep parsing coexisting IME/dialog/overlay windows instead of throwing layout_bundle_mismatch.
         const textOnly = typeof a.text === 'string' ? a.text : '';
         const hintOnly = typeof a.hint === 'string' ? a.hint : '';
         let textVal = textOnly;

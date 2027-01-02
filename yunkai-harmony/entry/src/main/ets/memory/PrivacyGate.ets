@@ -74,15 +74,15 @@ export class PrivacyGate {
   }
 
   // 三挡矩阵判定：命中且该挡位拒绝 → 返回首个被拒类别；放行返回 null。
-  // 未知挡位字符串按默认 strict 处理（协议 §2 PRIVACY_GEAR_DEFAULT）。
+  // 未知挡位字符串按默认 free 处理（避免对偏好/常规文本误拦截）。
   static check(content: string, gear: string): string | null {
     let rejected: string[];
-    if (gear === 'standard') {
-      rejected = [PrivacyGate.IDNUM, PrivacyGate.BANKCARD];  // secret 放行
-    } else if (gear === 'free') {
-      rejected = [];  // 全放行
+    if (gear === 'strict') {
+      rejected = PrivacyGate.CATEGORIES;
+    } else if (gear === 'standard') {
+      rejected = [PrivacyGate.IDNUM, PrivacyGate.BANKCARD];
     } else {
-      rejected = PrivacyGate.CATEGORIES;  // strict 与未知挡位：全拒
+      rejected = [];
     }
     for (const category of rejected) {
       if (PrivacyGate.matches(category, content)) { return category; }
@@ -91,12 +91,11 @@ export class PrivacyGate {
   }
 
   // 转录脱敏（协议 §5.3）：命中该挡位拒绝类别的片段以占位符整体替换；
-  // 顺序固定 [secret, idnum, bankcard]，bankcard 仅替换过 Luhn 的数字段；未知挡位回退 strict。
-  // 每次用新鲜 RegExp（规避 /g 的 lastIndex 状态）；非全局 replace 只换首个匹配，故带 g 重构。
+  // 顺序固定 [secret, idnum, bankcard]，bankcard 仅替换过 Luhn 的数字段；未知挡位回退 free。
   static redact(text: string, gear: string): string {
     const rejected: string[] =
-      (gear === 'standard') ? [PrivacyGate.IDNUM, PrivacyGate.BANKCARD]
-        : (gear === 'free') ? [] : PrivacyGate.CATEGORIES;
+      (gear === 'strict') ? PrivacyGate.CATEGORIES
+        : (gear === 'standard') ? [PrivacyGate.IDNUM, PrivacyGate.BANKCARD] : [];
     let t = text;
     if (rejected.indexOf(PrivacyGate.SECRET) >= 0) {
       t = t.replace(new RegExp(PrivacyGate.SECRET_PATTERN.source, 'gi'), '[redacted-secret]');

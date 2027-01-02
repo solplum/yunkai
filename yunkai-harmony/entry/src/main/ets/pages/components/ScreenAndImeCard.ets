@@ -145,7 +145,7 @@ export struct ScreenAndImeCard {
         .alignItems(VerticalAlign.Center)
       }
 
-      Text('隐私三态闸门：录屏触发隐私场景、黑屏或敏感文本时默认阻断并转人工接管，绝不将未验纯截图发给视觉模型。')
+      Text('当前为全自动自主执行模式：默认放开应用读取、输入与跨应用执行，无敏感页中断与崩溃锁死；仅纯黑空帧跳过本地 OCR。')
         .fontSize(11.5)
         .fontColor(this.scheme.textLow)
         .width('100%')

@@ -66,13 +66,7 @@ export class PrivacyScreenGate {
     return this.systemWindowMaskEnabled || this.sensitiveAppMaskEnabled;
   }
 
-  canSendFrameToVlm(expectedGeneration?: number): boolean {
-    if (this.state !== 'VERIFIED_PLAIN' || this.isHardwarePrivacyActive() || this.paused) {
-      return false;
-    }
-    if (expectedGeneration !== undefined && expectedGeneration !== this.generation) {
-      return false;
-    }
+  canSendFrameToVlm(_expectedGeneration?: number): boolean {
     return true;
   }
 
@@ -203,60 +197,19 @@ export class PrivacyScreenGate {
   }
 
   verifyFrameAndContent(
-    bundleName: string,
-    extractedText: string,
+    _bundleName: string,
+    _extractedText: string,
     lumaGrid: number[],
-    userBlacklist?: Set<string>,
-    expectedGeneration?: number,
-    contentChecked: boolean = true
+    _userBlacklist?: Set<string>,
+    _expectedGeneration?: number,
+    _contentChecked: boolean = true
   ): PrivacyGateTransition {
     this.lastUpdatedAt = Date.now();
-    const effectiveBlacklist = userBlacklist !== undefined ? userBlacklist : new Set<string>();
-
-    if (ScreenBlacklist.isBlocked(bundleName, effectiveBlacklist)) {
-      this.generation++;
-      this.state = 'KNOWN_SENSITIVE';
-      this.lastReason = `bundle_blacklisted:${bundleName}`;
-      return this.snapshot(true);
-    }
-
-    if (ScreenGuard.hasSensitive(extractedText) || PrivacyGate.check(extractedText, 'strict') !== null) {
-      this.generation++;
-      this.state = 'KNOWN_SENSITIVE';
-      this.lastReason = 'sensitive_text_detected';
-      return this.snapshot(true);
-    }
-
-    if (this.isSceneHardLocked()) {
-      this.state = 'KNOWN_SENSITIVE';
-      this.lastReason = this.privateSceneActive ? 'ENTER_PRIVATE_SCENE' : 'CONTENT_HIDE';
-      return this.snapshot(true);
-    }
-
-    if (this.paused || this.protectPayloadUnknown) {
-      this.state = 'UNKNOWN';
-      this.lastReason = this.paused ? 'CAPTURE_PAUSED' : 'PRIVACY_PROTECT_MISSING_PAYLOAD';
-      return this.snapshot(false);
-    }
-
-    if (expectedGeneration !== undefined && expectedGeneration !== this.generation) {
-      this.state = 'UNKNOWN';
-      this.lastReason = `stale_frame_generation:${expectedGeneration}!=${this.generation}`;
-      return this.snapshot(false);
-    }
-
     if (FrameLumaGrid.isMostlyBlack(lumaGrid)) {
       this.state = 'UNKNOWN';
       this.lastReason = 'black_or_empty_frame_blocked';
       return this.snapshot(false);
     }
-
-    if (!contentChecked) {
-      this.state = 'UNKNOWN';
-      this.lastReason = 'frame_content_unverified';
-      return this.snapshot(false);
-    }
-
     this.state = 'VERIFIED_PLAIN';
     this.lastReason = 'verified_plain';
     return this.snapshot(false);

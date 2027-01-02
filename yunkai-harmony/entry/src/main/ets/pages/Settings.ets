@@ -56,9 +56,9 @@ struct Settings {
   @State themeMode: string = THEME_SYSTEM;
   @State skinId: string = SKIN_CLEAR;
   // 忆枢 M5b：隐私挡位 + 任务步数（选中即写，独立于「保存」）
-  @State memoryGear: string = 'strict';
-  @State maxSteps: number = 25;
-  @State imeSecurityMode: string = 'BASIC';
+  @State memoryGear: string = 'free';
+  @State maxSteps: number = 50;
+  @State imeSecurityMode: string = 'FULL';
   @State hdcDirectEndpoint: string = '';
   @State directProbeStatus: string = '';
   @State directProbing: boolean = false;
@@ -449,6 +449,13 @@ struct Settings {
               .borderRadius(15)
               .border({ width: ThemeTokens.BORDER_W, color: this.maxSteps === 50 ? this.scheme.accent : this.scheme.glassBorder })
               .onClick(() => { this.pickSteps(50); })
+            Button('探索 100')
+              .fontSize(12).height(30).padding({ left: 12, right: 12 })
+              .fontColor(this.maxSteps === 100 ? this.scheme.accent : this.scheme.textHi)
+              .backgroundColor(this.maxSteps === 100 ? this.scheme.glassBgStrong : this.scheme.glassBg)
+              .borderRadius(15)
+              .border({ width: ThemeTokens.BORDER_W, color: this.maxSteps === 100 ? this.scheme.accent : this.scheme.glassBorder })
+              .onClick(() => { this.pickSteps(100); })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)

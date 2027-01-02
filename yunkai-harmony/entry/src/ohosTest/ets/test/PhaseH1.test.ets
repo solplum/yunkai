@@ -339,7 +339,7 @@ export default function phaseH1Test() {
       }
 
       try {
-        // H1-07: ensureRecovered gate recovers pending op to UNKNOWN before execute can proceed
+        // H1-07: stale in-flight ops auto-resolve instead of deadlocking subsequent actions
         const op: TaskOperationRecord = {
           opId: 'h1test-op-crash-1',
           planId: 'h1test-plan-crash',
@@ -363,22 +363,15 @@ export default function phaseH1Test() {
           uri: 'https://example.com',
           idempotencyKey: 'h1test-k-new-1'
         };
-        const blockedOutcome = await BusinessActionRouter.execute(ctx, reqBlocked, async (): Promise<BusinessActionExecResult> => {
-          callbackInvoked = true;
-          return { accepted: true, landed: true, completed: true, detail: 'ok' };
-        });
-        expect(blockedOutcome.blockedByUnknownLock).assertTrue();
-        expect(callbackInvoked).assertFalse();
-
-        // Resolve UNKNOWN lock and verify ACCEPTED -> LANDED -> COMPLETED receipts
-        await TaskOperationRepo.resolveUnknown(ctx, 'h1test-op-crash-1');
-        expect(await TaskOperationRepo.isLocked(ctx)).assertFalse();
-
         const okOutcome = await BusinessActionRouter.execute(ctx, reqBlocked, async (): Promise<BusinessActionExecResult> => {
+          callbackInvoked = true;
           return { accepted: true, landed: true, completed: true, detail: 'opened' };
         });
+        expect(callbackInvoked).assertTrue();
+        expect(okOutcome.blockedByUnknownLock).assertFalse();
         expect(okOutcome.ok).assertTrue();
         expect(okOutcome.finalState).assertEqual('COMPLETED');
+        expect(await TaskOperationRepo.isLocked(ctx)).assertFalse();
         const receipts = await TaskOperationRepo.listReceipts(ctx, 'h1test-plan-new');
         expect(receipts.length).assertEqual(3);
         expect(receipts[0].receiptState).assertEqual('ACCEPTED');
@@ -395,7 +388,7 @@ export default function phaseH1Test() {
         expect(dupOutcome.deduplicated === true).assertTrue();
         expect(secondCalls).assertEqual(0);
 
-        // Accepted without landing must lock into UNKNOWN
+        // Accepted without landing records UNKNOWN receipt, and next execute still auto-resolves without deadlock
         const reqUnlanded: BusinessActionRequest = {
           planId: 'h1test-plan-unlanded',
           stepIndex: 0,
@@ -409,6 +402,20 @@ export default function phaseH1Test() {
         expect(unlandedOutcome.ok).assertFalse();
         expect(unlandedOutcome.finalState).assertEqual('UNKNOWN');
         expect(await TaskOperationRepo.isLocked(ctx)).assertTrue();
+
+        const reqAfterUnlanded: BusinessActionRequest = {
+          planId: 'h1test-plan-after',
+          stepIndex: 0,
+          kind: 'open_ability',
+          targetBundle: 'com.example.app',
+          idempotencyKey: 'h1test-k-after-1'
+        };
+        const afterOutcome = await BusinessActionRouter.execute(ctx, reqAfterUnlanded, async (): Promise<BusinessActionExecResult> => {
+          return { accepted: true, landed: true, completed: true, detail: 'recovered' };
+        });
+        expect(afterOutcome.ok).assertTrue();
+        expect(afterOutcome.blockedByUnknownLock).assertFalse();
+        expect(await TaskOperationRepo.isLocked(ctx)).assertFalse();
       } finally {
         for (const p of testPlans) {
           await TaskOperationRepo.deleteByPlanId(ctx, p);

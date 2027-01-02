@@ -113,19 +113,6 @@ export class PageDiffVerifier {
       ? FrameLumaGrid.gridDiffScore(before.lumaGrid, after.lumaGrid)
       : 0;
 
-    if (privacyGate.isHardwarePrivacyActive() ||
-      privacyGate.getState() === 'KNOWN_SENSITIVE' ||
-      OcrSpatialMerger.hasSensitiveContent(afterSnap.bundleName, afterSnap.nodes, [], userBlacklist) ||
-      (afterLumaGrid.length > 0 && FrameLumaGrid.isMostlyBlack(afterLumaGrid))) {
-      return {
-        outcome: 'SECURE_BLOCKED',
-        beforeHash: before.nodeDigestHash,
-        afterHash: after.nodeDigestHash,
-        lumaDiff: lumaDiff,
-        detail: 'sensitive_or_black_screen_detected_after_step'
-      };
-    }
-
     // Detect newly introduced modal/permission popup that was not on the prior screen.
     for (let i = 0; i < after.modalSignatures.length; i++) {
       const sig = after.modalSignatures[i];

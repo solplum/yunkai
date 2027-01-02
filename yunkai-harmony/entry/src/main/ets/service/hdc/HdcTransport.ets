@@ -1,6 +1,7 @@
 export type HdcActionKind =
   'probe' | 'dumpLayout' | 'screenCap' | 'clickAt' | 'swipeBetween' |
-  'pressBack' | 'triggerKey' | 'probeCapabilities' | 'virtualDisplay' | 'releaseVirtualDisplay';
+  'longPress' | 'inputText' | 'listApps' | 'openApp' |
+  'pressBack' | 'pressHome' | 'triggerKey' | 'probeCapabilities' | 'virtualDisplay' | 'releaseVirtualDisplay';
 
 export interface HdcActionRequest {
   action: HdcActionKind;
@@ -11,6 +12,8 @@ export interface HdcActionRequest {
   y2?: number;
   speed?: number;
   keyCode?: number;
+  bundleName?: string;
+  text?: string;
   extra?: Record<string, string>;
 }
 
@@ -21,6 +24,7 @@ export interface HdcActionResponse {
   layoutJson?: string;
   imageBase64?: string;
   capabilitiesJson?: string;
+  appsJson?: string;
   detail: string;
   uncertain?: boolean;
 }

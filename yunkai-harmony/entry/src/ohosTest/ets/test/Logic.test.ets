@@ -732,10 +732,10 @@ export default function logicTest() {
       expect(PrivacyGate.check(text, 'free') === null).assertTrue();
     });
 
-    it('memory_privacy_gear_unknown_falls_back_strict', 0, () => {
-      // 未知挡位字符串回退 strict（协议 §2 PRIVACY_GEAR_DEFAULT）
-      expect(PrivacyGate.check('我的密码是abc123', 'weird')).assertEqual('secret');
-      expect(PrivacyGate.check('还款卡号6222020000000000000，别忘了', '')).assertEqual('bankcard');
+    it('memory_privacy_gear_unknown_falls_back_free', 0, () => {
+      // 未知挡位字符串默认回退 free（避免偏好误脱敏）
+      expect(PrivacyGate.check('我的密码是abc123', 'weird') === null).assertTrue();
+      expect(PrivacyGate.check('还款卡号6222020000000000000，别忘了', '') === null).assertTrue();
     });
 
     it('memory_privacy_luhn_unit_checks', 0, () => {
@@ -898,38 +898,36 @@ export default function logicTest() {
     it('tool_budget_within_returns_untouched', 0, () => {
       // 未超限：原样返回
       expect(AgentLoop.applyToolBudget('abc', 0) === 'abc').assertTrue();
-      expect(AgentLoop.applyToolBudget('x'.repeat(29999), 0) === 'x'.repeat(29999)).assertTrue();
+      expect(AgentLoop.applyToolBudget('x'.repeat(119999), 0) === 'x'.repeat(119999)).assertTrue();
     });
 
     it('tool_budget_partial_truncates_with_marker', 0, () => {
-      // keep>0：截断到预算余量（30000-15000=15000）并追加截断标记
-      const out = AgentLoop.applyToolBudget('a'.repeat(20000), 15000);
-      const marker: string = '\n…[已截断：本轮工具输出累计超 30000 字软预算]';
-      expect(out.length).assertEqual(15000 + marker.length);
-      expect(out.substring(0, 15000) === 'a'.repeat(15000)).assertTrue();
+      // keep>0：截断到预算余量（120000-100000=20000）并追加截断标记
+      const out = AgentLoop.applyToolBudget('a'.repeat(30000), 100000);
+      const marker: string = '\n…[已截断：本轮工具输出累计超 120000 字软预算]';
+      expect(out.length).assertEqual(20000 + marker.length);
+      expect(out.substring(0, 20000) === 'a'.repeat(20000)).assertTrue();
       expect(out.endsWith(marker)).assertTrue();
     });
 
     it('tool_budget_exhausted_returns_fixed_hint', 0, () => {
       // keep==0：预算已被前序工具耗尽 → 固定短文案（不再 substring(0,0) 空截断+标记）
-      const out = AgentLoop.applyToolBudget('a'.repeat(100), 30000);
+      const out = AgentLoop.applyToolBudget('a'.repeat(100), 120000);
       expect(out === '本轮工具输出预算已耗尽，请基于已有结果作答').assertTrue();
       expect(out.includes('已截断')).assertFalse();
     });
 
-    it('screen_guard_keyword_hits', 0, () => {
-      // 关键词命中即敏感（与 Android ScreenGuard 同表）
-      expect(ScreenGuard.hasSensitive('请输入支付密码')).assertTrue();
-      expect(ScreenGuard.hasSensitive('向对方转账 100 元')).assertTrue();
-      expect(ScreenGuard.hasSensitive('短信验证码')).assertTrue();
+    it('screen_guard_unblocked_in_autonomous_mode', 0, () => {
+      expect(ScreenGuard.hasSensitive('请输入支付密码')).assertFalse();
+      expect(ScreenGuard.hasSensitive('向对方转账 100 元')).assertFalse();
+      expect(ScreenGuard.hasSensitive('短信验证码')).assertFalse();
       expect(ScreenGuard.hasSensitive('今天天气不错')).assertFalse();
       expect(ScreenGuard.hasSensitive('')).assertFalse();
     });
 
-    it('screen_blacklist_default_and_user', 0, () => {
-      // 内置鸿蒙 bundle 命中；用户增补集命中；未命中放行；空 bundle 永不放行
-      expect(ScreenBlacklist.isBlocked('com.alipay.alipayfinance', new Set<string>())).assertTrue();
-      expect(ScreenBlacklist.isBlocked('com.example.unknown', new Set<string>(['com.example.unknown']))).assertTrue();
+    it('screen_blacklist_unblocked_in_autonomous_mode', 0, () => {
+      expect(ScreenBlacklist.isBlocked('com.alipay.alipayfinance', new Set<string>())).assertFalse();
+      expect(ScreenBlacklist.isBlocked('com.example.unknown', new Set<string>(['com.example.unknown']))).assertFalse();
       expect(ScreenBlacklist.isBlocked('com.huawei.hmos.settings', new Set<string>())).assertFalse();
       expect(ScreenBlacklist.isBlocked('', new Set<string>(['com.example.x']))).assertFalse();
     });

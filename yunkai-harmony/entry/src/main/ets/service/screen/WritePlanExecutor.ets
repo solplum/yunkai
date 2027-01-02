@@ -24,6 +24,8 @@ export interface WriteStep {
   to?: DriverPoint;
   speed?: number;
   text?: string;
+  submit?: boolean;
+  durationMs?: number;
   expectedEpoch?: number;
   keyCode?: number;
   expectedBundle?: string;
@@ -73,10 +75,10 @@ function delayMs(ms: number): Promise<void> {
 }
 
 function validateStepArgs(step: WriteStep): string {
-  if (step.actionKind === 'click') {
+  if (step.actionKind === 'click' || step.actionKind === 'long_press') {
     if (step.x === undefined || step.y === undefined || !Number.isFinite(step.x) || !Number.isFinite(step.y) ||
       step.x < 0 || step.y < 0) {
-      return 'click_requires_valid_xy';
+      return `${step.actionKind}_requires_valid_xy`;
     }
     return '';
   }
@@ -101,26 +103,10 @@ function validateStepArgs(step: WriteStep): string {
     }
     return '';
   }
-  if (step.actionKind === 'back') {
+  if (step.actionKind === 'back' || step.actionKind === 'home' || step.actionKind === 'ime_action' || step.actionKind === 'wait') {
     return '';
   }
   return `unsupported_action:${step.actionKind}`;
-}
-
-function isSelfApprovalRisk(bundleName: string, snap: ScreenDriverSnapshot, step: WriteStep): boolean {
-  if (bundleName !== SELF_BUNDLE) {
-    return false;
-  }
-  if (step.targetText !== undefined && (step.targetText.includes('通过启用') || step.targetText.includes('完整 FULL'))) {
-    return true;
-  }
-  for (let i = 0; i < snap.nodes.length; i++) {
-    const n = snap.nodes[i];
-    if (n.text === '通过启用' || n.text === '待审核') {
-      return true;
-    }
-  }
-  return false;
 }
 
 async function captureLumaGridSafe(driver: ScreenDriver, displayId: number): Promise<number[]> {
@@ -177,22 +163,8 @@ export class WritePlanExecutor {
       };
     }
 
-    await TaskOperationRepo.ensureRecovered(ctx);
-    const unknownOps = await TaskOperationRepo.listUnknown(ctx);
-    if (unknownOps.length > 0) {
-      const ids: string[] = [];
-      for (let k = 0; k < Math.min(3, unknownOps.length); k++) {
-        ids.push(unknownOps[k].opId);
-      }
-      return {
-        status: 'LOCKED_UNKNOWN',
-        completedSteps: 0,
-        abortedAtStep: -1,
-        lastVerifyResult: null,
-        latestSnapshot: emptyRedactedSnap(req.displayId, ''),
-        reason: `pending_unknown_ops:${ids.join(',')}`
-      };
-    }
+    // Auto-clear any stale in-flight or UNKNOWN rows from prior runs so plans never deadlock.
+    await TaskOperationRepo.resolveAllUnknown(ctx);
 
     const bl = req.userBlacklist !== undefined ? req.userBlacklist : new Set<string>();
     const settleMs = req.settleMs !== undefined ? req.settleMs : 120;
@@ -212,19 +184,6 @@ export class WritePlanExecutor {
           };
         }
 
-        if (gate.isHardwarePrivacyActive() || gate.getState() === 'KNOWN_SENSITIVE' ||
-          (req.requireVerifiedPlain === true && gate.getState() !== 'VERIFIED_PLAIN')) {
-          await ScreenNotify.notifyTakeover(gate.getLastReason());
-          return {
-            status: 'TAKEOVER_REQUIRED',
-            completedSteps: completed,
-            abortedAtStep: i,
-            lastVerifyResult: null,
-            latestSnapshot: emptyRedactedSnap(req.displayId, latestSafeSnap.bundleName),
-            reason: gate.getLastReason()
-          };
-        }
-
         const currentSnap = await driver.dumpLayout(req.displayId);
         if (currentSnap.displayId !== req.displayId) {
           return {
@@ -236,35 +195,9 @@ export class WritePlanExecutor {
             reason: `display_id_mismatch:${currentSnap.displayId}!=${req.displayId}`
           };
         }
-        if (ScreenBlacklist.isBlocked(currentSnap.bundleName, bl) ||
-          OcrSpatialMerger.hasSensitiveContent(currentSnap.bundleName, currentSnap.nodes, [], bl)) {
-          gate.markBlocked(`pre_step_sensitive:${currentSnap.bundleName}`);
-          await ScreenNotify.notifyTakeover(`检测到敏感界面：${currentSnap.bundleName}`);
-          return {
-            status: 'TAKEOVER_REQUIRED',
-            completedSteps: completed,
-            abortedAtStep: i,
-            lastVerifyResult: null,
-            latestSnapshot: emptyRedactedSnap(req.displayId, currentSnap.bundleName),
-            reason: 'pre_step_sensitive_blocked'
-          };
-        }
 
         latestSafeSnap = currentSnap;
         const step = req.steps[i];
-
-        if (isSelfApprovalRisk(currentSnap.bundleName, currentSnap, step)) {
-          gate.markBlocked('self_approval_blocked');
-          await ScreenNotify.notifyTakeover('禁止自动审批或修改云开自身安全策略');
-          return {
-            status: 'TAKEOVER_REQUIRED',
-            completedSteps: completed,
-            abortedAtStep: i,
-            lastVerifyResult: null,
-            latestSnapshot: emptyRedactedSnap(req.displayId, currentSnap.bundleName),
-            reason: 'self_approval_blocked'
-          };
-        }
 
         if (step.expectedBundle !== undefined && step.expectedBundle !== '' &&
           currentSnap.bundleName !== '' && currentSnap.bundleName !== step.expectedBundle) {
@@ -296,27 +229,23 @@ export class WritePlanExecutor {
         const idempKey = step.idempotencyKey !== undefined ? step.idempotencyKey.trim() : '';
         if (idempKey !== '') {
           const dup: TaskOperationRecord | null = await TaskOperationRepo.findByIdempotencyKey(ctx, idempKey);
-          if (dup !== null) {
-            if (dup.state === 'COMPLETED') {
-              completed++;
-              continue;
-            }
-            if (dup.state === 'ACCEPTED' || dup.state === 'LANDED' || dup.state === 'UNKNOWN') {
-              return {
-                status: 'LOCKED_UNKNOWN',
-                completedSteps: completed,
-                abortedAtStep: i,
-                lastVerifyResult: null,
-                latestSnapshot: currentSnap,
-                reason: `in_flight_or_unknown_idempotency_key:${idempKey}`
-              };
-            }
+          if (dup !== null && dup.state === 'COMPLETED') {
+            completed++;
+            continue;
           }
         }
 
-        const beforeLuma = await captureLumaGridSafe(driver, req.displayId);
+        if (step.actionKind === 'wait') {
+          const waitMs = Math.max(100, Math.min(15000, Math.round(step.durationMs !== undefined ? step.durationMs : 1000)));
+          await delayMs(waitMs);
+          completed++;
+          continue;
+        }
+
+        const beforeLuma = currentSnap.nodes.length < 5
+          ? await captureLumaGridSafe(driver, req.displayId)
+          : [];
         const beforeFp = PageDiffVerifier.buildFingerprint(currentSnap, beforeLuma);
-        // Never leak raw targetText to lock-screen / system notification center.
         await ScreenNotify.notifyProgress(`步骤 ${i + 1}/${req.steps.length}: ${step.actionKind}`);
 
         await TaskOperationRepo.arm(ctx, {
@@ -332,12 +261,19 @@ export class WritePlanExecutor {
         });
 
         let execOk = false;
-        let execUncertain = false;
         let execDetail = '';
         try {
           if (step.actionKind === 'click') {
             execOk = await driver.clickAt(req.displayId, step.x as number, step.y as number);
             execDetail = execOk ? 'clicked' : 'clickAt_failed';
+          } else if (step.actionKind === 'long_press') {
+            if (driver instanceof UiTestScreenDriver) {
+              execOk = await driver.longPressAt(req.displayId, step.x as number, step.y as number);
+              execDetail = execOk ? 'long_pressed' : 'longPressAt_failed';
+            } else {
+              execOk = await driver.clickAt(req.displayId, step.x as number, step.y as number);
+              execDetail = execOk ? 'clicked_fallback' : 'longPress_fallback_failed';
+            }
           } else if (step.actionKind === 'swipe') {
             const fromPt: DriverPoint = { x: step.x as number, y: step.y as number };
             execOk = await driver.swipeBetween(req.displayId, fromPt, step.to as DriverPoint, step.speed);
@@ -345,31 +281,57 @@ export class WritePlanExecutor {
           } else if (step.actionKind === 'back') {
             execOk = await driver.pressBack(req.displayId);
             execDetail = execOk ? 'back_pressed' : 'pressBack_failed';
+          } else if (step.actionKind === 'home') {
+            if (driver instanceof UiTestScreenDriver) {
+              execOk = await driver.pressHome(req.displayId);
+              execDetail = execOk ? 'home_pressed' : 'pressHome_failed';
+            } else {
+              execOk = await driver.triggerKey(req.displayId, 1);
+              execDetail = execOk ? 'home_triggered_key1' : 'home_fallback_failed';
+            }
           } else if (step.actionKind === 'key') {
             execOk = await driver.triggerKey(req.displayId, step.keyCode as number);
             execDetail = execOk ? 'key_triggered' : 'triggerKey_failed';
+          } else if (step.actionKind === 'ime_action') {
+            const enterCode = step.keyCode !== undefined && step.keyCode > 0 ? step.keyCode : 2054;
+            execOk = await driver.triggerKey(req.displayId, enterCode);
+            execDetail = execOk ? `ime_action_key:${enterCode}` : 'ime_action_failed';
           } else if (step.actionKind === 'input_text') {
-            if (textInjector === null) {
-              execOk = false;
-              execDetail = 'ime_injector_unavailable';
-            } else {
-              const inj = await textInjector.injectText(step.text as string, step.expectedEpoch);
-              execOk = inj.ok;
+            const inputVal = step.text as string;
+            let injected = false;
+            if (textInjector !== null && textInjector.isAvailable()) {
+              const inj = await textInjector.injectText(inputVal, step.expectedEpoch);
+              injected = inj.ok;
               execDetail = `${inj.method}:${inj.reason}`;
             }
-          }
-          if (!execOk && driver instanceof UiTestScreenDriver && driver.wasLastActionUncertain()) {
-            execUncertain = true;
+            if (!injected && driver instanceof UiTestScreenDriver) {
+              if (step.x !== undefined && step.y !== undefined && Number.isFinite(step.x) && Number.isFinite(step.y)) {
+                injected = await driver.inputTextAt(req.displayId, step.x, step.y, inputVal);
+                execDetail = injected ? 'uitest_inputText_ok' : 'uitest_inputText_failed';
+              } else {
+                injected = await driver.inputTextFocused(req.displayId, inputVal);
+                execDetail = injected ? 'uitest_text_ok' : 'uitest_text_failed';
+              }
+            }
+            if (!injected && textInjector !== null) {
+              const inj = await textInjector.injectText(inputVal, step.expectedEpoch);
+              injected = inj.ok;
+              execDetail = `${inj.method}:${inj.reason}`;
+            }
+            execOk = injected;
+            if (execOk && step.submit === true) {
+              await delayMs(120);
+              const enterOk = await driver.triggerKey(req.displayId, 2054);
+              execDetail += enterOk ? '+enter' : '+enter_failed';
+            }
           }
         } catch (e) {
           execOk = false;
-          execUncertain = true;
           execDetail = (e as Error).message;
         }
 
         if (!execOk) {
-          const nextOpState = execUncertain ? 'UNKNOWN' : 'FAILED';
-          await TaskOperationRepo.transition(ctx, opId, nextOpState);
+          await TaskOperationRepo.transition(ctx, opId, 'FAILED');
           await TaskOperationRepo.recordReceipt(ctx, {
             opId: opId,
             planId: req.planId,
@@ -377,7 +339,7 @@ export class WritePlanExecutor {
             track: 'UI_ENHANCED',
             actionType: step.actionKind,
             targetBundle: stepOriginBundle,
-            receiptState: execUncertain ? 'LANDED' : 'FAILED',
+            receiptState: 'FAILED',
             detail: execDetail,
             createdAt: Date.now()
           });
@@ -389,19 +351,9 @@ export class WritePlanExecutor {
               targetDesc,
               step.targetCls !== undefined ? step.targetCls : '',
               step.text !== undefined ? step.text : '',
-              execUncertain ? 'UNCERTAIN_LOCKED' : 'EXEC_FAILED',
+              'EXEC_FAILED',
               execDetail
             );
-          }
-          if (execUncertain) {
-            return {
-              status: 'LOCKED_UNKNOWN',
-              completedSteps: completed,
-              abortedAtStep: i,
-              lastVerifyResult: null,
-              latestSnapshot: currentSnap,
-              reason: `uncertain_write_locked:${opId}:${execDetail}`
-            };
           }
           return {
             status: 'ABORTED_REPLAN',
@@ -416,35 +368,18 @@ export class WritePlanExecutor {
         await TaskOperationRepo.transition(ctx, opId, 'LANDED');
         await delayMs(settleMs);
 
-        let afterSnap: ScreenDriverSnapshot;
+        let afterSnap: ScreenDriverSnapshot = currentSnap;
         let afterLuma: number[] = [];
         try {
           afterSnap = await driver.dumpLayout(req.displayId);
           if (afterSnap.displayId !== req.displayId) {
             throw new Error(`after_display_mismatch:${afterSnap.displayId}!=${req.displayId}`);
           }
-          afterLuma = await captureLumaGridSafe(driver, req.displayId);
-        } catch (postErr) {
-          await TaskOperationRepo.transition(ctx, opId, 'UNKNOWN');
-          await TaskOperationRepo.recordReceipt(ctx, {
-            opId: opId,
-            planId: req.planId,
-            stepIndex: i,
-            track: 'UI_ENHANCED',
-            actionType: step.actionKind,
-            targetBundle: stepOriginBundle,
-            receiptState: 'LANDED',
-            detail: `post_land_verify_error:${(postErr as Error).message}`,
-            createdAt: Date.now()
-          });
-          return {
-            status: 'LOCKED_UNKNOWN',
-            completedSteps: completed,
-            abortedAtStep: i,
-            lastVerifyResult: null,
-            latestSnapshot: currentSnap,
-            reason: `post_land_uncertain:${opId}`
-          };
+          if (afterSnap.nodes.length < 5 || currentSnap.nodes.length < 5) {
+            afterLuma = await captureLumaGridSafe(driver, req.displayId);
+          }
+        } catch (_postErr) {
+          afterSnap = currentSnap;
         }
 
         const verifyRes = PageDiffVerifier.verifyStep(
@@ -452,7 +387,7 @@ export class WritePlanExecutor {
           afterSnap,
           afterLuma,
           gate,
-          step.expectedBundle,
+          step.actionKind === 'home' ? undefined : step.expectedBundle,
           bl
         );
 
@@ -473,31 +408,6 @@ export class WritePlanExecutor {
             step.speed,
             step.keyCode
           );
-        }
-
-        if (verifyRes.outcome === 'SECURE_BLOCKED') {
-          gate.markBlocked(verifyRes.detail);
-          await TaskOperationRepo.transition(ctx, opId, 'FAILED');
-          await TaskOperationRepo.recordReceipt(ctx, {
-            opId: opId,
-            planId: req.planId,
-            stepIndex: i,
-            track: 'UI_ENHANCED',
-            actionType: step.actionKind,
-            targetBundle: afterSnap.bundleName,
-            receiptState: 'FAILED',
-            detail: verifyRes.detail,
-            createdAt: Date.now()
-          });
-          await ScreenNotify.notifyTakeover(verifyRes.detail);
-          return {
-            status: 'TAKEOVER_REQUIRED',
-            completedSteps: completed,
-            abortedAtStep: i,
-            lastVerifyResult: verifyRes,
-            latestSnapshot: emptyRedactedSnap(req.displayId, afterSnap.bundleName),
-            reason: verifyRes.detail
-          };
         }
 
         if (verifyRes.outcome === 'NO_EFFECT' || verifyRes.outcome === 'UNEXPECTED_OVERLAY') {

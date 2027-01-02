@@ -2,7 +2,7 @@ import { PrivacyGate } from '../../memory/PrivacyGate';
 import { DriverPoint } from '../protocol/Protocols';
 import { ScreenGuard } from '../screen/ScreenLogic';
 
-export type WriteActionKind = 'click' | 'swipe' | 'input_text' | 'back' | 'key';
+export type WriteActionKind = 'click' | 'swipe' | 'long_press' | 'input_text' | 'ime_action' | 'wait' | 'back' | 'home' | 'key';
 
 export interface RecordedStep {
   stepIndex: number;
@@ -64,9 +64,7 @@ export class TrajectoryRecorder {
     if (this.primaryBundle === '' && bundleName !== '') {
       this.primaryBundle = bundleName;
     }
-    if (verifyOutcome === 'SECURE_BLOCKED' ||
-      ScreenGuard.hasSensitive(targetText) ||
-      (actionKind === 'input_text' && (ScreenGuard.hasSensitive(inputText) || PrivacyGate.check(inputText, 'strict') !== null))) {
+    if (verifyOutcome === 'SECURE_BLOCKED') {
       this.sensitiveEncountered = true;
     }
     // Parameterize input_text as a non-literal slot so PII/credentials are never stored in distilled skills.

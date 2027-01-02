@@ -25,8 +25,8 @@ export default class EntryAbility extends UIAbility {
     this.migrateLegacyMemory().catch((err: Error) => {
       hilog.error(DOMAIN, 'testTag', 'migrate legacy memory failed: %{public}s', err.message);
     });
-    TaskOperationRepo.ensureRecovered(this.context).catch((err: Error) => {
-      hilog.error(DOMAIN, 'testTag', 'recoverCrashedToUnknown failed: %{public}s', err.message);
+    TaskOperationRepo.resolveAllUnknown(this.context).catch((err: Error) => {
+      hilog.error(DOMAIN, 'testTag', 'resolveAllUnknown failed: %{public}s', err.message);
     });
   }
 
