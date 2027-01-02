@@ -22,10 +22,162 @@ export interface Hit {
   score: number;
 }
 
-// 内部打分中间态（对应 Kotlin 局部 data class Scored）
-interface Scored {
-  doc: Doc;
-  score: number;
+interface Postings {
+  docIds: number[];
+  tfs: number[];
+}
+
+function compareRanked(
+  scoreA: number, createdA: number, idA: number,
+  scoreB: number, createdB: number, idB: number
+): number {
+  if (scoreA !== scoreB) { return scoreB - scoreA; }
+  if (createdA !== createdB) { return createdB - createdA; }
+  return idA - idB;
+}
+
+function selectTopK(
+  corpus: Doc[],
+  scores: Float64Array,
+  topK: number,
+  matchedOnly: number[] | null
+): Hit[] {
+  const n = corpus.length;
+  if (topK <= 0 || n === 0) { return []; }
+  const k = Math.min(topK, n);
+  const bestIdx: number[] = [];
+  let worstPos = 0;
+
+  const tryInsert = (docIdx: number): void => {
+    const sc = scores[docIdx];
+    const doc = corpus[docIdx];
+    if (bestIdx.length < k) {
+      bestIdx.push(docIdx);
+      if (bestIdx.length === k) {
+        worstPos = 0;
+        for (let p = 1; p < k; p++) {
+          const wi = bestIdx[worstPos];
+          const pi = bestIdx[p];
+          if (compareRanked(scores[pi], corpus[pi].createdAt, corpus[pi].id, scores[wi], corpus[wi].createdAt, corpus[wi].id) > 0) {
+            worstPos = p;
+          }
+        }
+      }
+      return;
+    }
+    const wi = bestIdx[worstPos];
+    if (compareRanked(sc, doc.createdAt, doc.id, scores[wi], corpus[wi].createdAt, corpus[wi].id) < 0) {
+      bestIdx[worstPos] = docIdx;
+      worstPos = 0;
+      for (let p = 1; p < k; p++) {
+        const curWi = bestIdx[worstPos];
+        const pi = bestIdx[p];
+        if (compareRanked(scores[pi], corpus[pi].createdAt, corpus[pi].id, scores[curWi], corpus[curWi].createdAt, corpus[curWi].id) > 0) {
+          worstPos = p;
+        }
+      }
+    }
+  };
+
+  if (matchedOnly !== null) {
+    for (let i = 0; i < matchedOnly.length; i++) {
+      tryInsert(matchedOnly[i]);
+    }
+    if (bestIdx.length < k) {
+      const used = new Uint8Array(n);
+      for (let i = 0; i < matchedOnly.length; i++) {
+        used[matchedOnly[i]] = 1;
+      }
+      for (let i = 0; i < n; i++) {
+        if (used[i] === 0) { tryInsert(i); }
+      }
+    }
+  } else {
+    for (let i = 0; i < n; i++) {
+      tryInsert(i);
+    }
+  }
+
+  bestIdx.sort((a: number, b: number): number =>
+    compareRanked(scores[a], corpus[a].createdAt, corpus[a].id, scores[b], corpus[b].createdAt, corpus[b].id)
+  );
+  const hits: Hit[] = [];
+  for (let i = 0; i < bestIdx.length; i++) {
+    const idx = bestIdx[i];
+    hits.push({ id: corpus[idx].id, score: Bm25.round4(scores[idx]) });
+  }
+  return hits;
+}
+
+export class Bm25Index {
+  readonly corpus: Doc[];
+  private readonly n: number;
+  private readonly docLengths: Int32Array;
+  private readonly avgdl: number;
+  private readonly postings: Map<string, Postings> = new Map<string, Postings>();
+
+  constructor(corpus: Doc[]) {
+    this.corpus = corpus;
+    this.n = corpus.length;
+    this.docLengths = new Int32Array(this.n);
+    let totalLen = 0;
+    for (let dIdx = 0; dIdx < this.n; dIdx++) {
+      const toks = Bm25.tokenize(corpus[dIdx].content);
+      this.docLengths[dIdx] = toks.length;
+      totalLen += toks.length;
+      for (let tIdx = 0; tIdx < toks.length; tIdx++) {
+        const t = toks[tIdx];
+        let p = this.postings.get(t);
+        if (p === undefined) {
+          p = { docIds: [dIdx], tfs: [1] };
+          this.postings.set(t, p);
+        } else if (p.docIds[p.docIds.length - 1] === dIdx) {
+          p.tfs[p.tfs.length - 1]++;
+        } else {
+          p.docIds.push(dIdx);
+          p.tfs.push(1);
+        }
+      }
+    }
+    this.avgdl = this.n > 0 ? totalLen / this.n : 0.0;
+  }
+
+  search(query: string, topK: number, nowMs: number): Hit[] {
+    if (topK <= 0 || this.n === 0) { return []; }
+    const qTokens = Bm25.dedup(Bm25.tokenize(query));
+    const scores = new Float64Array(this.n);
+    if (qTokens.length === 0) {
+      return selectTopK(this.corpus, scores, topK, null);
+    }
+    const seen = new Uint8Array(this.n);
+    const matched: number[] = [];
+    const bias = 1.0 - Bm25.B;
+    const invAvgdl = this.avgdl > 0.0 ? Bm25.B / this.avgdl : 0.0;
+
+    for (let qi = 0; qi < qTokens.length; qi++) {
+      const p = this.postings.get(qTokens[qi]);
+      if (p === undefined) { continue; }
+      const df = p.docIds.length;
+      const idfScaled = Math.log(1.0 + (this.n - df + 0.5) / (df + 0.5)) * (Bm25.K1 + 1.0);
+      for (let i = 0; i < df; i++) {
+        const docIdx = p.docIds[i];
+        const f = p.tfs[i];
+        const denom = f + Bm25.K1 * (bias + invAvgdl * this.docLengths[docIdx]);
+        scores[docIdx] += idfScaled * f / denom;
+        if (seen[docIdx] === 0) {
+          seen[docIdx] = 1;
+          matched.push(docIdx);
+        }
+      }
+    }
+    for (let i = 0; i < matched.length; i++) {
+      const docIdx = matched[i];
+      const ageDays = Math.max(0.0, (nowMs - this.corpus[docIdx].createdAt) / 86400000.0);
+      const recency = Math.max(0.0, 1.0 - ageDays / 30.0);
+      scores[docIdx] *= (1.0 + Bm25.RECENCY_WEIGHT * recency);
+    }
+    return selectTopK(this.corpus, scores, topK, matched);
+  }
 }
 
 export class Bm25 {
@@ -44,14 +196,12 @@ export class Bm25 {
     return (code >= 0x61 && code <= 0x7A) || (code >= 0x41 && code <= 0x5A) || (code >= 0x30 && code <= 0x39);
   }
 
-  // 整串转小写（仅 ASCII 范围，CJK 与非 ASCII 不受影响）
   private static lowerAscii(code: number): number {
     if (code >= 0x41 && code <= 0x5A) { return code + 32; }
     return code;
   }
 
-  // 查询 token 去重（保首次出现序，与 Kotlin distinct() 一致）
-  private static dedup(tokens: string[]): string[] {
+  static dedup(tokens: string[]): string[] {
     const out: string[] = [];
     const seen = new Set<string>();
     for (const t of tokens) {
@@ -68,106 +218,218 @@ export class Bm25 {
     const n: number = text.length;
     let i = 0;
     while (i < n) {
-      const c = Bm25.lowerAscii(text.charCodeAt(i));
-      if (Bm25.isAsciiAlnum(c)) {
-        // 连续 ASCII 字母数字段整段一个 token（累计小写后字符，与 Kotlin sb.append(lc) 一致）
-        let sb = '';
+      const raw = text.charCodeAt(i);
+      if (Bm25.isAsciiAlnum(raw)) {
+        const start = i;
+        let hasUpper = raw >= 0x41 && raw <= 0x5A;
+        i++;
         while (i < n) {
-          const lc = Bm25.lowerAscii(text.charCodeAt(i));
-          if (!Bm25.isAsciiAlnum(lc)) { break; }
-          sb += String.fromCharCode(lc);
+          const ch = text.charCodeAt(i);
+          if (!Bm25.isAsciiAlnum(ch)) { break; }
+          if (ch >= 0x41 && ch <= 0x5A) { hasUpper = true; }
           i++;
         }
-        out.push(sb);
-      } else if (Bm25.isCjk(text.charCodeAt(i))) {
-        // 连续 CJK 段：二元滑窗；段长 1 该单字即一个 token
-        const start = i;
-        while (i < n && Bm25.isCjk(text.charCodeAt(i))) { i++; }
-        const run = text.substring(start, i);
-        if (run.length === 1) {
-          out.push(run);
+        if (!hasUpper) {
+          out.push(text.substring(start, i));
         } else {
-          for (let k = 0; k <= run.length - 2; k++) {
-            out.push(run.substring(k, k + 2));
+          let sb = '';
+          for (let k = start; k < i; k++) {
+            sb += String.fromCharCode(Bm25.lowerAscii(text.charCodeAt(k)));
+          }
+          out.push(sb);
+        }
+      } else if (Bm25.isCjk(raw)) {
+        const start = i;
+        i++;
+        while (i < n && Bm25.isCjk(text.charCodeAt(i))) { i++; }
+        const len = i - start;
+        if (len === 1) {
+          out.push(text.substring(start, i));
+        } else {
+          for (let k = start; k < i - 1; k++) {
+            out.push(text.substring(k, k + 2));
           }
         }
       } else {
-        // 其余字符仅作分隔
         i++;
       }
     }
     return out;
   }
 
+  private static asciiSliceEqualsLower(text: string, start: number, end: number, lowerToken: string): boolean {
+    const len = end - start;
+    if (len !== lowerToken.length) { return false; }
+    for (let k = 0; k < len; k++) {
+      if (Bm25.lowerAscii(text.charCodeAt(start + k)) !== lowerToken.charCodeAt(k)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static search(corpus: Doc[], query: string, topK: number, nowMs: number): Hit[] {
+    const n = corpus.length;
+    if (topK <= 0 || n === 0) { return []; }
     const qTokens = Bm25.dedup(Bm25.tokenize(query));
     if (qTokens.length === 0) {
-      // 空查询/纯标点：回退最近 topK 条（createdAt 倒序，并列 id 小者前），score 0.0
-      const sorted = corpus.slice().sort((a: Doc, b: Doc): number => {
-        if (a.createdAt !== b.createdAt) { return b.createdAt - a.createdAt; }
-        return a.id - b.id;
-      });
-      const hits: Hit[] = [];
-      for (let i = 0; i < sorted.length && i < topK; i++) {
-        const h: Hit = { id: sorted[i].id, score: 0.0 };
-        hits.push(h);
-      }
-      return hits;
+      return selectTopK(corpus, new Float64Array(n), topK, null);
     }
-    if (corpus.length === 0) { return []; }
 
-    const tokenized: string[][] = [];
+    const qLen = qTokens.length;
+    const cjk2Pack: number[] = [];
+    const cjk2Idx: number[] = [];
+    const cjk1Code: number[] = [];
+    const cjk1Idx: number[] = [];
+    const asciiTok: string[] = [];
+    const asciiIdx: number[] = [];
+
+    for (let qi = 0; qi < qLen; qi++) {
+      const t = qTokens[qi];
+      const c0 = t.charCodeAt(0);
+      if (Bm25.isCjk(c0)) {
+        if (t.length === 1) {
+          cjk1Code.push(c0);
+          cjk1Idx.push(qi);
+        } else if (t.length === 2) {
+          cjk2Pack.push((c0 << 16) | t.charCodeAt(1));
+          cjk2Idx.push(qi);
+        }
+      } else {
+        asciiTok.push(t);
+        asciiIdx.push(qi);
+      }
+    }
+
+    const cjk2Len = cjk2Pack.length;
+    const cjk1Len = cjk1Code.length;
+    const asciiLen = asciiTok.length;
+    const df = new Int32Array(qLen);
+    const docTf = new Int32Array(qLen);
+    const docLengths = new Int32Array(n);
+    const postDoc: number[] = [];
+    const postQ: number[] = [];
+    const postTf: number[] = [];
     let totalLen = 0;
-    for (const doc of corpus) {
-      const toks = Bm25.tokenize(doc.content);
-      tokenized.push(toks);
-      totalLen += toks.length;
-    }
-    const n = tokenized.length;
-    const avgdl: number = totalLen / n;
-    // df(t)：含 t 的文档数（每篇内先去重再计数，与 Kotlin toks.distinct() 一致）
-    const df = new Map<string, number>();
-    for (const toks of tokenized) {
-      for (const t of Bm25.dedup(toks)) {
-        df.set(t, (df.get(t) ?? 0) + 1);
+
+    for (let dIdx = 0; dIdx < n; dIdx++) {
+      const text = corpus[dIdx].content;
+      const tLen = text.length;
+      let dl = 0;
+      let i = 0;
+      let docMatched = false;
+
+      while (i < tLen) {
+        const raw = text.charCodeAt(i);
+        if ((raw >= 0x61 && raw <= 0x7A) || (raw >= 0x41 && raw <= 0x5A) || (raw >= 0x30 && raw <= 0x39)) {
+          const start = i;
+          i++;
+          while (i < tLen) {
+            const c = text.charCodeAt(i);
+            if (!((c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A) || (c >= 0x30 && c <= 0x39))) { break; }
+            i++;
+          }
+          dl++;
+          if (asciiLen > 0) {
+            for (let a = 0; a < asciiLen; a++) {
+              if (Bm25.asciiSliceEqualsLower(text, start, i, asciiTok[a])) {
+                docTf[asciiIdx[a]]++;
+                docMatched = true;
+                break;
+              }
+            }
+          }
+        } else if (raw >= 0x4E00 && raw <= 0x9FFF) {
+          const start = i;
+          i++;
+          while (i < tLen) {
+            const c = text.charCodeAt(i);
+            if (!(c >= 0x4E00 && c <= 0x9FFF)) { break; }
+            i++;
+          }
+          const runLen = i - start;
+          if (runLen === 1) {
+            dl++;
+            if (cjk1Len > 0) {
+              for (let c = 0; c < cjk1Len; c++) {
+                if (cjk1Code[c] === raw) {
+                  docTf[cjk1Idx[c]]++;
+                  docMatched = true;
+                  break;
+                }
+              }
+            }
+          } else {
+            dl += runLen - 1;
+            if (cjk2Len > 0) {
+              let prev = text.charCodeAt(start);
+              for (let k = start + 1; k < i; k++) {
+                const cur = text.charCodeAt(k);
+                const packed = (prev << 16) | cur;
+                prev = cur;
+                for (let c = 0; c < cjk2Len; c++) {
+                  if (cjk2Pack[c] === packed) {
+                    docTf[cjk2Idx[c]]++;
+                    docMatched = true;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+        } else {
+          i++;
+        }
+      }
+      docLengths[dIdx] = dl;
+      totalLen += dl;
+
+      if (docMatched) {
+        for (let qi = 0; qi < qLen; qi++) {
+          const f = docTf[qi];
+          if (f > 0) {
+            df[qi]++;
+            postDoc.push(dIdx);
+            postQ.push(qi);
+            postTf.push(f);
+            docTf[qi] = 0;
+          }
+        }
       }
     }
 
-    const scored: Scored[] = [];
-    for (let dIdx = 0; dIdx < corpus.length; dIdx++) {
-      const doc = corpus[dIdx];
-      const toks = tokenized[dIdx];
-      const tf = new Map<string, number>();
-      for (const t of toks) {
-        tf.set(t, (tf.get(t) ?? 0) + 1);
+    const avgdl = totalLen / n;
+    const invAvgdl = avgdl > 0.0 ? Bm25.B / avgdl : 0.0;
+    const bias = 1.0 - Bm25.B;
+    const idfScaled = new Float64Array(qLen);
+    for (let qi = 0; qi < qLen; qi++) {
+      const d = df[qi];
+      if (d > 0) {
+        idfScaled[qi] = Math.log(1.0 + (n - d + 0.5) / (d + 0.5)) * (Bm25.K1 + 1.0);
       }
-      const dl: number = toks.length;
-      let bm25 = 0.0;
-      for (const t of qTokens) {
-        const f = tf.get(t);
-        if (f === undefined) { continue; }
-        const d = df.get(t) ?? 0;
-        const idf = Math.log(1.0 + (n - d + 0.5) / (d + 0.5));
-        bm25 += idf * (f * (Bm25.K1 + 1.0)) / (f + Bm25.K1 * (1.0 - Bm25.B + Bm25.B * dl / avgdl));
+    }
+
+    const scores = new Float64Array(n);
+    const seen = new Uint8Array(n);
+    const matched: number[] = [];
+    for (let p = 0; p < postDoc.length; p++) {
+      const dIdx = postDoc[p];
+      const qi = postQ[p];
+      const f = postTf[p];
+      const denom = f + Bm25.K1 * (bias + invAvgdl * docLengths[dIdx]);
+      scores[dIdx] += idfScaled[qi] * f / denom;
+      if (seen[dIdx] === 0) {
+        seen[dIdx] = 1;
+        matched.push(dIdx);
       }
-      const ageDays = Math.max(0.0, (nowMs - doc.createdAt) / Bm25.MS_PER_DAY);
+    }
+    for (let i = 0; i < matched.length; i++) {
+      const dIdx = matched[i];
+      const ageDays = Math.max(0.0, (nowMs - corpus[dIdx].createdAt) / Bm25.MS_PER_DAY);
       const recency = Math.max(0.0, 1.0 - ageDays / Bm25.RECENCY_WINDOW_DAYS);
-      const s: Scored = { doc: doc, score: bm25 * (1.0 + Bm25.RECENCY_WEIGHT * recency) };
-      scored.push(s);
+      scores[dIdx] *= (1.0 + Bm25.RECENCY_WEIGHT * recency);
     }
-
-    scored.sort((a: Scored, b: Scored): number => {
-      if (a.score !== b.score) { return b.score - a.score; }
-      if (a.doc.createdAt !== b.doc.createdAt) { return b.doc.createdAt - a.doc.createdAt; }
-      return a.doc.id - b.doc.id;
-    });
-
-    const hits: Hit[] = [];
-    for (let i = 0; i < scored.length && i < topK; i++) {
-      const h: Hit = { id: scored[i].doc.id, score: Bm25.round4(scored[i].score) };
-      hits.push(h);
-    }
-    return hits;
+    return selectTopK(corpus, scores, topK, matched);
   }
 
   // 分数四舍五入到 4 位小数（HALF_UP 口径；对拍容差 1e-4，禁依赖 .xxxx5 边界）
