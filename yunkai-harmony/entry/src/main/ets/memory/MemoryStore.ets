@@ -4,7 +4,7 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { Db } from '../store/Db';
-import { Bm25, Doc } from './Bm25';
+import { Bm25, Bm25Index, Doc } from './Bm25';
 import { Summarizer, SummaryState } from './Summarizer';
 import { LegacyRow } from './Migrator';
 
@@ -40,9 +40,18 @@ export class ConversationHitRow {
 
 export class MemoryStore {
   private s: relationalStore.RdbStore;
+  private cachedIndex: Bm25Index | null = null;
+  private cachedRowsById: Map<number, ArchivalRow> = new Map<number, ArchivalRow>();
+  private indexDirty: boolean = true;
 
   private constructor(store: relationalStore.RdbStore) {
     this.s = store;
+  }
+
+  private invalidateIndex(): void {
+    this.indexDirty = true;
+    this.cachedIndex = null;
+    this.cachedRowsById.clear();
   }
 
   static async create(ctx: common.Context): Promise<MemoryStore> {
@@ -53,8 +62,6 @@ export class MemoryStore {
   // ===== 核心块（协议 §1.1 / §3.1/3.2）=====
 
   async getCoreBlock(name: string): Promise<CoreBlock | null> {
-    const pred = new relationalStore.RdbPredicates('core_blocks');
-    pred.equalTo('name', name);
     const rs = await this.s.querySql('SELECT name, content FROM core_blocks WHERE name = ?', [name]);
     let out: CoreBlock | null = null;
     try {
@@ -92,7 +99,9 @@ export class MemoryStore {
       'content': content, 'type': type, 'source': source,
       'hit_count': 0, 'created_at': now, 'updated_at': now,
     };
-    return await this.s.insert('archival', bucket);
+    const id = await this.s.insert('archival', bucket);
+    this.invalidateIndex();
+    return id;
   }
 
   async allArchival(): Promise<ArchivalRow[]> {
@@ -119,11 +128,13 @@ export class MemoryStore {
     const pred = new relationalStore.RdbPredicates('archival');
     pred.equalTo('id', id);
     await this.s.delete(pred);
+    this.invalidateIndex();
   }
 
   async clearArchival(): Promise<number> {
     const n = await this.archivalCount();
     await this.s.delete(new relationalStore.RdbPredicates('archival'));
+    this.invalidateIndex();
     return n;
   }
 
@@ -140,34 +151,56 @@ export class MemoryStore {
     return n;
   }
 
-  // 命中计数 +1（不刷新 updated_at，协议 §3.4 澄清）；写失败不阻塞返回由调用方兜
+  // 命中计数 +1（批量单 SQL，不刷新 updated_at，协议 §3.4 澄清）；写失败不阻塞返回由调用方兜
   async incrementHitCounts(ids: number[]): Promise<void> {
-    for (const id of ids) {
+    if (ids.length === 0) { return; }
+    const CHUNK = 500;
+    for (let start = 0; start < ids.length; start += CHUNK) {
+      const end = Math.min(ids.length, start + CHUNK);
+      const placeholders: string[] = [];
+      const args: relationalStore.ValueType[] = [];
+      for (let i = start; i < end; i++) {
+        placeholders.push('?');
+        args.push(ids[i]);
+      }
       try {
-        await this.s.executeSql('UPDATE archival SET hit_count = hit_count + 1 WHERE id = ?', [id]);
-      } catch (err) {
-        // 单条失败继续（写失败不阻塞返回）
+        await this.s.executeSql(
+          `UPDATE archival SET hit_count = hit_count + 1 WHERE id IN (${placeholders.join(',')})`,
+          args
+        );
+      } catch (_err) {
+        // Fallback silently per contract (write failure must not block search return).
       }
     }
   }
 
-  // 归档检索：BM25(§8) × 新近度；命中条目 hit_count 同批 +1（写失败不阻塞）
-  async searchArchival(query: string, topK: number, nowMs: number): Promise<SearchHitRow[]> {
+  private async ensureIndex(): Promise<Bm25Index> {
+    if (!this.indexDirty && this.cachedIndex !== null) {
+      return this.cachedIndex;
+    }
     const rows = await this.allArchival();
     const corpus: Doc[] = [];
-    for (const r of rows) {
-      const d: Doc = { id: r.id, content: r.content, createdAt: r.createdAt };
-      corpus.push(d);
-    }
-    const hits = Bm25.search(corpus, query, topK, nowMs);
     const byId = new Map<number, ArchivalRow>();
-    for (const r of rows) {
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      corpus.push({ id: r.id, content: r.content, createdAt: r.createdAt });
       byId.set(r.id, r);
     }
+    const idx = new Bm25Index(corpus);
+    this.cachedIndex = idx;
+    this.cachedRowsById = byId;
+    this.indexDirty = false;
+    return idx;
+  }
+
+  // 归档检索：BM25(§8) 倒排索引 × 新近度；命中条目 hit_count 同批 +1（写失败不阻塞）
+  async searchArchival(query: string, topK: number, nowMs: number): Promise<SearchHitRow[]> {
+    const idx = await this.ensureIndex();
+    const hits = idx.search(query, topK, nowMs);
     const out: SearchHitRow[] = [];
     const hitIds: number[] = [];
     for (const h of hits) {
-      const r = byId.get(h.id);
+      const r = this.cachedRowsById.get(h.id);
       if (r === undefined) { continue; }
       const row = new SearchHitRow();
       row.id = r.id;
@@ -298,13 +331,22 @@ export class MemoryStore {
   }
 
   async migrationWrite(rows: LegacyRow[]): Promise<void> {
-    for (const r of rows) {
-      const now = Date.now();
-      const bucket: relationalStore.ValuesBucket = {
-        'content': r.content, 'type': r.type, 'source': r.source,
-        'hit_count': 0, 'created_at': now, 'updated_at': now,
-      };
-      await this.s.insert('archival', bucket);
+    if (rows.length === 0) { return; }
+    const now = Date.now();
+    this.s.beginTransaction();
+    try {
+      for (const r of rows) {
+        const bucket: relationalStore.ValuesBucket = {
+          'content': r.content, 'type': r.type, 'source': r.source,
+          'hit_count': 0, 'created_at': now, 'updated_at': now,
+        };
+        await this.s.insert('archival', bucket);
+      }
+      this.s.commit();
+      this.invalidateIndex();
+    } catch (e) {
+      this.s.rollBack();
+      throw e as Error;
     }
   }
 }

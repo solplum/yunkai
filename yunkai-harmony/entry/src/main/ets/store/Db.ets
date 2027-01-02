@@ -5,10 +5,24 @@ import { ReplyKind } from '../service/HtmlGuard';
 
 export class Db {
   private static store: relationalStore.RdbStore | null = null;
+  private static initPromise: Promise<relationalStore.RdbStore> | null = null;
   static readonly SCHEMA_VERSION: number = 4;
 
   static async get(ctx: common.Context): Promise<relationalStore.RdbStore> {
     if (Db.store !== null) { return Db.store; }
+    if (Db.initPromise !== null) { return await Db.initPromise; }
+    const task = Db.openAndMigrate(ctx).then((s: relationalStore.RdbStore): relationalStore.RdbStore => {
+      Db.store = s;
+      return s;
+    }).catch((err: Error): relationalStore.RdbStore => {
+      Db.initPromise = null;
+      throw err;
+    });
+    Db.initPromise = task;
+    return await task;
+  }
+
+  private static async openAndMigrate(ctx: common.Context): Promise<relationalStore.RdbStore> {
     const cfg: relationalStore.StoreConfig = {
       name: 'yunkai.db',
       securityLevel: relationalStore.SecurityLevel.S1
@@ -73,6 +87,10 @@ export class Db {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL)`);
     await s.executeSql(`CREATE INDEX IF NOT EXISTS idx_task_ops_idemp ON task_operations(idempotency_key)`);
+    await s.executeSql(`CREATE INDEX IF NOT EXISTS idx_task_ops_state ON task_operations(state)`);
+    await s.executeSql(`CREATE INDEX IF NOT EXISTS idx_archival_created ON archival(created_at)`);
+    await s.executeSql(`CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conversation_id, id)`);
+    await s.executeSql(`CREATE INDEX IF NOT EXISTS idx_messages_created ON messages(created_at)`);
     await s.executeSql(`CREATE TABLE IF NOT EXISTS action_receipts (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       op_id TEXT NOT NULL,
@@ -84,9 +102,9 @@ export class Db {
       receipt_state TEXT NOT NULL,
       detail TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL)`);
+    await s.executeSql(`CREATE INDEX IF NOT EXISTS idx_action_receipts_plan ON action_receipts(plan_id)`);
 
     await Db.backfillKinds(s);
-    Db.store = s;
     return s;
   }
 
@@ -112,11 +130,19 @@ export class Db {
     } finally {
       rs.close();
     }
-    for (let i = 0; i < ids.length; i++) {
-      const bucket: relationalStore.ValuesBucket = { 'kind': kinds[i] };
-      const pred = new relationalStore.RdbPredicates('messages');
-      pred.equalTo('id', ids[i]);
-      await s.update(bucket, pred);
+    if (ids.length === 0) { return; }
+    s.beginTransaction();
+    try {
+      for (let i = 0; i < ids.length; i++) {
+        const bucket: relationalStore.ValuesBucket = { 'kind': kinds[i] };
+        const pred = new relationalStore.RdbPredicates('messages');
+        pred.equalTo('id', ids[i]);
+        await s.update(bucket, pred);
+      }
+      s.commit();
+    } catch (e) {
+      s.rollBack();
+      throw e as Error;
     }
   }
 }

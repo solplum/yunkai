@@ -1,5 +1,6 @@
 package com.zhuolin.yunkai.memory
 
+import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import com.zhuolin.yunkai.store.ArchivalEntity
 import com.zhuolin.yunkai.store.CoreBlockEntity
@@ -78,7 +79,19 @@ class RoomMemoryStore(private val db: YunkaiDb) : MemoryStore {
     }
 
     override suspend fun migrationWrite(rows: List<Migrator.LegacyRow>) {
-        rows.forEach { insertArchival(it.content, it.type, it.source) }
+        if (rows.isEmpty()) return
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val dao = db.archivalDao()
+            for (r in rows) {
+                dao.insert(
+                    ArchivalEntity(
+                        content = r.content, type = r.type, source = r.source,
+                        created_at = now, updated_at = now,
+                    )
+                )
+            }
+        }
     }
 
     override suspend fun hasLegacyRows(): Boolean = db.archivalDao().countLegacy() > 0

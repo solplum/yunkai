@@ -44,6 +44,7 @@ data class ConvEntity(
         entity = ConvEntity::class, parentColumns = ["id"],
         childColumns = ["conversation_id"], onDelete = ForeignKey.CASCADE,
     )],
+    indices = [Index(name = "idx_messages_conv_id", value = ["conversation_id", "id"])],
 )
 data class MsgEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -179,6 +180,9 @@ interface MsgDao {
 
     @Query("SELECT * FROM messages WHERE conversation_id = :convId ORDER BY id ASC")
     suspend fun listByConv(convId: Long): List<MsgEntity>
+
+    @Query("SELECT COALESCE(MAX(turn_no), 0) FROM messages WHERE conversation_id = :convId AND role = 'assistant'")
+    suspend fun maxAssistantTurn(convId: Long): Int
 
     @Query("DELETE FROM messages WHERE conversation_id = :convId AND id >= :fromId")
     suspend fun deleteFrom(convId: Long, fromId: Long)
@@ -357,11 +361,18 @@ private val MIGRATION_7_8 = object : Migration(7, 8) {
 }
 
 
+private val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_conv_id ON messages(conversation_id, id)")
+    }
+}
+
+
 // 门0 P10：迁移链收敛单点——新增版本时往数组追加即可，连续性由 DbMigrationChainTest 钉死
-internal val DB_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+internal val DB_MIGRATIONS = arrayOf(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
 
 // 当前 schema 版本（门0 P10：单一定义点，测试与 builder 同源）
-internal const val DB_VERSION = 8
+internal const val DB_VERSION = 9
 
 @Database(
     entities = [

@@ -16,12 +16,7 @@ class MessageRepo(private val dao: MsgDao) {
         var turnNo = 0
         var plain = ""
         if (role == "assistant") {
-            val existing = listByConv(convId)
-            var maxTurn = 0
-            for (m in existing) {
-                if (m.role == "assistant" && m.turnNo > maxTurn) maxTurn = m.turnNo
-            }
-            turnNo = maxTurn + 1
+            turnNo = dao.maxAssistantTurn(convId) + 1
             plain = HtmlExtractor.stripTags(content)
         }
         dao.insert(MsgEntity(
