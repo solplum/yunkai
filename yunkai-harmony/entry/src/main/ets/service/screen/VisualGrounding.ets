@@ -193,7 +193,7 @@ export class VisualGrounding {
       for (let dx = 0; dx < dstW; dx++) {
         sxTable[dx] = Math.min(width - 1, Math.floor((dx * width) / dstW));
       }
-      if (rgba.byteOffset % 4 === 0) {
+      if (rgba.byteOffset % 4 === 0 && rgba.byteLength >= width * height * 4) {
         const src32 = new Uint32Array(rgba.buffer, rgba.byteOffset, width * height);
         for (let dy = 0; dy < dstH; dy++) {
           const syRow = Math.min(height - 1, Math.floor((dy * height) / dstH)) * width;

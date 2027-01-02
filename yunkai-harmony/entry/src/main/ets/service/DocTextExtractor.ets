@@ -59,7 +59,8 @@ function extractTypeAttr(xml: string, attrStart: number, attrEnd: number): strin
   while (pos < attrEnd) {
     const idx = xml.indexOf(key, pos);
     if (idx < 0 || idx >= attrEnd) { return ''; }
-    if (idx === attrStart || xml.charCodeAt(idx - 1) === 0x20 || xml.charCodeAt(idx - 1) === 0x09) {
+    const prev = idx > attrStart ? xml.charCodeAt(idx - 1) : 0x20;
+    if (prev === 0x20 || prev === 0x09 || prev === 0x0A || prev === 0x0D) {
       const valStart = idx + key.length;
       const valEnd = xml.indexOf('"', valStart);
       if (valEnd >= valStart && valEnd <= attrEnd) {
@@ -118,20 +119,19 @@ export class DocTextExtractor {
     const destDir: string = `${ctx.filesDir}/tmp_office_${tag}`;
     try {
       const src = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-      let fileSize = 0;
       try {
+        const srcSize = fs.statSync(src.fd).size;
+        if (srcSize > MAX_OFFICE_ZIP_BYTES) {
+          throw new Error('文件超过 5MB 上限');
+        }
         const dst = fs.openSync(zipPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
         try {
           fs.copyFileSync(src.fd, dst.fd);
-          fileSize = fs.statSync(dst.fd).size;
         } finally {
           fs.closeSync(dst);
         }
       } finally {
         fs.closeSync(src);
-      }
-      if (fileSize > MAX_OFFICE_ZIP_BYTES) {
-        throw new Error('文件超过 5MB 上限');
       }
       if (fs.accessSync(destDir)) { fs.rmdirSync(destDir); }
       fs.mkdirSync(destDir, true);
@@ -140,8 +140,16 @@ export class DocTextExtractor {
         ? DocTextExtractor.extractDocxXml(destDir + '/word/document.xml')
         : DocTextExtractor.extractXlsxDir(destDir);
     } finally {
-      if (fs.accessSync(zipPath)) { fs.unlinkSync(zipPath); }
-      if (fs.accessSync(destDir)) { fs.rmdirSync(destDir); }
+      try {
+        if (fs.accessSync(zipPath)) { fs.unlinkSync(zipPath); }
+      } catch (_e) {
+        // Ignore cleanup failure so the primary error is never masked.
+      }
+      try {
+        if (fs.accessSync(destDir)) { fs.rmdirSync(destDir); }
+      } catch (_e) {
+        // Ignore cleanup failure so the primary error is never masked.
+      }
     }
   }
 

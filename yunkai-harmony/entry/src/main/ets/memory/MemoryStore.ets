@@ -39,17 +39,19 @@ export class ConversationHitRow {
 }
 
 export class MemoryStore {
+  private static cacheVersion: number = 0;
   private s: relationalStore.RdbStore;
   private cachedIndex: Bm25Index | null = null;
   private cachedRowsById: Map<number, ArchivalRow> = new Map<number, ArchivalRow>();
-  private indexDirty: boolean = true;
+  private cachedVersion: number = -1;
 
   private constructor(store: relationalStore.RdbStore) {
     this.s = store;
   }
 
   private invalidateIndex(): void {
-    this.indexDirty = true;
+    MemoryStore.cacheVersion += 1;
+    this.cachedVersion = -1;
     this.cachedIndex = null;
     this.cachedRowsById.clear();
   }
@@ -175,9 +177,10 @@ export class MemoryStore {
   }
 
   private async ensureIndex(): Promise<Bm25Index> {
-    if (!this.indexDirty && this.cachedIndex !== null) {
+    if (this.cachedVersion === MemoryStore.cacheVersion && this.cachedIndex !== null) {
       return this.cachedIndex;
     }
+    const buildVersion = MemoryStore.cacheVersion;
     const rows = await this.allArchival();
     const corpus: Doc[] = [];
     const byId = new Map<number, ArchivalRow>();
@@ -189,7 +192,7 @@ export class MemoryStore {
     const idx = new Bm25Index(corpus);
     this.cachedIndex = idx;
     this.cachedRowsById = byId;
-    this.indexDirty = false;
+    this.cachedVersion = buildVersion;
     return idx;
   }
 

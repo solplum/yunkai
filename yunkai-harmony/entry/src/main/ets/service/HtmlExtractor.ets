@@ -34,12 +34,21 @@ function findClosingTagEnd(html: string, from: number, lowerClose: string): numb
       }
     }
     if (matched) {
-      const endGt = html.indexOf('>', idx + cLen);
-      return endGt >= 0 ? endGt + 1 : -1;
+      const after = html.charCodeAt(idx + cLen);
+      if (after === 0x3E || after === 0x2F || isWsCode(after)) {
+        const endGt = html.indexOf('>', idx + cLen);
+        return endGt >= 0 ? endGt + 1 : -1;
+      }
     }
     idx++;
   }
   return -1;
+}
+
+function isSelfClosingTag(html: string, gt: number): boolean {
+  let j = gt - 1;
+  while (j >= 0 && isWsCode(html.charCodeAt(j))) { j--; }
+  return j >= 0 && html.charCodeAt(j) === 0x2F;
 }
 
 export class HtmlExtractor {
@@ -88,23 +97,25 @@ export class HtmlExtractor {
       const c = html.charCodeAt(i);
       if (c === 0x3C) { // '<'
         flushRun(i);
-        if (matchesTagStart(html, i, 'style')) {
-          const skipEnd = findClosingTagEnd(html, i + 6, '</style');
-          if (skipEnd > 0) {
-            i = skipEnd;
-            if (out.length > 0) { needSpace = true; }
-            continue;
-          }
-        } else if (matchesTagStart(html, i, 'script')) {
-          const skipEnd = findClosingTagEnd(html, i + 7, '</script');
-          if (skipEnd > 0) {
-            i = skipEnd;
-            if (out.length > 0) { needSpace = true; }
-            continue;
-          }
-        }
         const gt = html.indexOf('>', i + 1);
         if (gt > i) {
+          if (!isSelfClosingTag(html, gt)) {
+            if (matchesTagStart(html, i, 'style')) {
+              const skipEnd = findClosingTagEnd(html, gt + 1, '</style');
+              if (skipEnd > 0) {
+                i = skipEnd;
+                if (out.length > 0) { needSpace = true; }
+                continue;
+              }
+            } else if (matchesTagStart(html, i, 'script')) {
+              const skipEnd = findClosingTagEnd(html, gt + 1, '</script');
+              if (skipEnd > 0) {
+                i = skipEnd;
+                if (out.length > 0) { needSpace = true; }
+                continue;
+              }
+            }
+          }
           i = gt + 1;
           if (out.length > 0) { needSpace = true; }
           continue;

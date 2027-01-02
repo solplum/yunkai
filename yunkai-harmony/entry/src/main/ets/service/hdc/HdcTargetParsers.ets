@@ -218,10 +218,10 @@ export function hasValidImageHeader(bytes: Uint8Array): boolean {
   return isPng || isJpeg;
 }
 
-// Validates PNG/JPEG magic and minimum decoded size by decoding ONLY the first 16 base64 chars
+// Validates PNG/JPEG magic and minimum decoded size by decoding ONLY the first 8 base64 chars
 // (avoids decoding a multi-MB screenshot just to inspect 4 header bytes).
 export function hasValidImageBase64Header(cleanB64: string, b64: util.Base64Helper): boolean {
-  if (cleanB64.length < 1368) {
+  if (cleanB64.length < 1368 || (cleanB64.length % 4) !== 0) {
     return false;
   }
   const pad = cleanB64.endsWith('==') ? 2 : (cleanB64.endsWith('=') ? 1 : 0);

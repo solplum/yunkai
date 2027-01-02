@@ -16,6 +16,7 @@ interface TrackedJsonValue {
   changed: boolean;
 }
 
+const RE_MARKER_CI: RegExp = /candidate|data:image\/|bearer/i;
 const RE_CAND_REF_JSON: RegExp = /"?(?:candidateRef|candidate_ref)"?\s*:\s*"[^"]*"/gi;
 const RE_CAND_REF_KV: RegExp = /\b(?:candidateRef|candidate_ref)\s*=\s*[^\s,;}"']+/gi;
 const RE_DATA_IMG: RegExp = /data:image\/[^;\s,]+;base64,[A-Za-z0-9+/=]+/gi;
@@ -31,9 +32,7 @@ function hasAnyDigit(text: string): boolean {
 }
 
 function mightNeedContextSanitize(text: string, gear: string): boolean {
-  if (text.includes('candidate') || text.includes('Candidate') || text.includes('CANDIDATE') ||
-    text.includes('data:image/') || text.includes('Bearer') || text.includes('bearer') ||
-    text.includes('sk-')) {
+  if (RE_MARKER_CI.test(text) || text.includes('sk-')) {
     return true;
   }
   if (gear === 'strict' || gear === 'standard') {
@@ -59,17 +58,13 @@ export class Summarizer {
       return text;
     }
     let out = text;
-    if (out.includes('candidate') || out.includes('Candidate') || out.includes('CANDIDATE')) {
+    if (RE_MARKER_CI.test(out)) {
       RE_CAND_REF_JSON.lastIndex = 0;
       out = out.replace(RE_CAND_REF_JSON, '"candidateRef":"[redacted-ref]"');
       RE_CAND_REF_KV.lastIndex = 0;
       out = out.replace(RE_CAND_REF_KV, 'candidateRef=[redacted-ref]');
-    }
-    if (out.includes('data:image/')) {
       RE_DATA_IMG.lastIndex = 0;
       out = out.replace(RE_DATA_IMG, '[redacted-image-b64]');
-    }
-    if (out.includes('Bearer') || out.includes('bearer')) {
       RE_BEARER.lastIndex = 0;
       out = out.replace(RE_BEARER, 'Bearer [redacted-token]');
     }

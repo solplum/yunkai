@@ -242,7 +242,7 @@ export class NativeHdcDirectTransport implements HdcTransport {
       const remote = makeTempPath('json');
       // Coalesce bundleBefore + dumpLayout + bundleAfter + cat + rm into ONE HDC shell round-trip (5 -> 1).
       const cmd = `aa dump -a; echo ""; echo "${DUMP_SEP_AFTER}"; uitest dumpLayout -p ${remote} && ` +
-        `aa dump -a && echo "" && echo "${DUMP_SEP_JSON}" && cat ${remote}; _rc=$?; rm -f ${remote}; exit $_rc`;
+        `(aa dump -a || true) && echo "" && echo "${DUMP_SEP_JSON}" && cat ${remote}; _rc=$?; rm -f ${remote}; exit $_rc`;
       const res = await client.execShell(cmd, true, 25000);
       if (!res.ok) {
         return { ok: false, displayId: displayId, detail: `dumpLayout_failed:${res.detail}` };

@@ -77,24 +77,31 @@ export class TaskOperationRepo {
   // In-flight operations left open across a process kill/crash MUST lock into UNKNOWN and never auto-replay.
   static async recoverCrashedToUnknown(ctx: common.Context): Promise<number> {
     const store = await Db.get(ctx);
-    const rs = await store.querySql(
-      `SELECT COUNT(*) AS c FROM task_operations WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED')`
-    );
     let count = 0;
+    store.beginTransaction();
     try {
-      if (rs.goToNextRow()) {
-        count = rs.getLong(rs.getColumnIndex('c'));
-      }
-    } finally {
-      rs.close();
-    }
-    if (count > 0) {
-      await store.executeSql(
-        `UPDATE task_operations SET state = 'UNKNOWN', updated_at = ? WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED')`,
-        [Date.now()]
+      const rs = await store.querySql(
+        `SELECT COUNT(*) AS c FROM task_operations WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED')`
       );
+      try {
+        if (rs.goToNextRow()) {
+          count = rs.getLong(rs.getColumnIndex('c'));
+        }
+      } finally {
+        rs.close();
+      }
+      if (count > 0) {
+        await store.executeSql(
+          `UPDATE task_operations SET state = 'UNKNOWN', updated_at = ? WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED')`,
+          [Date.now()]
+        );
+      }
+      store.commit();
+      return count;
+    } catch (e) {
+      store.rollBack();
+      throw e as Error;
     }
-    return count;
   }
 
   static async listUnknown(ctx: common.Context): Promise<TaskOperationRecord[]> {
@@ -173,24 +180,31 @@ export class TaskOperationRepo {
 
   static async resolveAllUnknown(ctx: common.Context): Promise<number> {
     const store = await Db.get(ctx);
-    const rs = await store.querySql(
-      `SELECT COUNT(*) AS c FROM task_operations WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED', 'UNKNOWN')`
-    );
     let count = 0;
+    store.beginTransaction();
     try {
-      if (rs.goToNextRow()) {
-        count = rs.getLong(rs.getColumnIndex('c'));
-      }
-    } finally {
-      rs.close();
-    }
-    if (count > 0) {
-      await store.executeSql(
-        `UPDATE task_operations SET state = 'RESOLVED', updated_at = ? WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED', 'UNKNOWN')`,
-        [Date.now()]
+      const rs = await store.querySql(
+        `SELECT COUNT(*) AS c FROM task_operations WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED', 'UNKNOWN')`
       );
+      try {
+        if (rs.goToNextRow()) {
+          count = rs.getLong(rs.getColumnIndex('c'));
+        }
+      } finally {
+        rs.close();
+      }
+      if (count > 0) {
+        await store.executeSql(
+          `UPDATE task_operations SET state = 'RESOLVED', updated_at = ? WHERE state IN ('PENDING', 'ACCEPTED', 'LANDED', 'UNKNOWN')`,
+          [Date.now()]
+        );
+      }
+      store.commit();
+      return count;
+    } catch (e) {
+      store.rollBack();
+      throw e as Error;
     }
-    return count;
   }
 
   static async deleteByPlanId(ctx: common.Context, planId: string): Promise<void> {
