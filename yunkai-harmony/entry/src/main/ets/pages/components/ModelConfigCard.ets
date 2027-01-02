@@ -1,5 +1,6 @@
 import { ThemeTokens } from '../../theme/ThemeTokens';
-import { SkinScheme, CLEAR_LIGHT } from '../../theme/Schemes';
+import { SkinScheme, ARCHITECTURAL_LIGHT } from '../../theme/Schemes';
+import { LeafTabOption, LeafTabs } from './ControlWidgets';
 
 export interface ModelSelectOption {
   value: string;
@@ -7,7 +8,7 @@ export interface ModelSelectOption {
 
 @Component
 export struct ModelConfigCard {
-  @Prop scheme: SkinScheme = CLEAR_LIGHT;
+  @Prop scheme: SkinScheme = ARCHITECTURAL_LIGHT;
   @Link apiProtocol: string;
   @Link baseUrl: string;
   @Link apiKey: string;
@@ -21,23 +22,13 @@ export struct ModelConfigCard {
   onAutoSave: () => void = () => {};
   onFetchModels: () => void = () => {};
 
-  @Builder
-  private protocolChip(label: string, value: string) {
-    Button(label)
-      .fontSize(12)
-      .height(30)
-      .padding({ left: 10, right: 10 })
-      .fontColor(this.apiProtocol === value ? this.scheme.accent : this.scheme.textHi)
-      .backgroundColor(this.apiProtocol === value ? this.scheme.glassBgStrong : this.scheme.glassBg)
-      .borderRadius(15)
-      .border({
-        width: ThemeTokens.BORDER_W,
-        color: this.apiProtocol === value ? this.scheme.accent : this.scheme.glassBorder
-      })
-      .onClick(() => {
-        this.apiProtocol = value;
-        this.onAutoSave();
-      })
+  private protocolTabs(): LeafTabOption[] {
+    return [
+      new LeafTabOption('auto', '自动'),
+      new LeafTabOption('openai', 'OpenAI'),
+      new LeafTabOption('anthropic', 'Anthropic'),
+      new LeafTabOption('gemini', 'Gemini')
+    ];
   }
 
   build() {
@@ -45,13 +36,14 @@ export struct ModelConfigCard {
       Text('API 与多协议模型配置').fontSize(16).fontColor(this.scheme.textMid).width('100%')
 
       Text('接口协议').fontSize(14).fontColor(this.scheme.textHi).width('100%')
-      Row({ space: 8 }) {
-        this.protocolChip('自动', 'auto')
-        this.protocolChip('OpenAI', 'openai')
-        this.protocolChip('Anthropic', 'anthropic')
-        this.protocolChip('Gemini', 'gemini')
-      }
-      .width('100%')
+      LeafTabs({
+        options: this.protocolTabs(),
+        selected: this.apiProtocol,
+        onSelect: (val: string): void => {
+          this.apiProtocol = val;
+          this.onAutoSave();
+        }
+      })
 
       Text('API 地址').fontSize(14).fontColor(this.scheme.textHi).width('100%')
       TextInput({ text: this.baseUrl, placeholder: 'https://open.bigmodel.cn/api/paas/v4' })
@@ -61,6 +53,7 @@ export struct ModelConfigCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.baseUrl = v; this.onAutoSave(); })
 
       Text('API 密钥（HUKS 加密存储）').fontSize(14).fontColor(this.scheme.textHi).width('100%')
@@ -71,6 +64,7 @@ export struct ModelConfigCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.apiKey = v; this.onAutoSave(); })
 
       Text('主模型（MAIN）').fontSize(14).fontColor(this.scheme.textHi).width('100%')
@@ -82,8 +76,11 @@ export struct ModelConfigCard {
           .fontColor(this.scheme.textHi)
           .placeholderColor(this.scheme.textLow)
           .borderRadius(12)
+          .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
           .onChange((v: string) => { this.model = v; this.onAutoSave(); })
         Button(this.fetchingModels ? '获取中…' : '获取模型列表')
+          .fontSize(12.5)
+          .height(38)
           .fontColor(this.scheme.textHi)
           .backgroundColor(this.scheme.glassBgStrong)
           .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
@@ -113,6 +110,7 @@ export struct ModelConfigCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.visionModel = v; this.onAutoSave(); })
 
       Text('轻量模型（LIGHT，摘要/蒸馏，可选）').fontSize(13).fontColor(this.scheme.textHi).width('100%')
@@ -123,6 +121,7 @@ export struct ModelConfigCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.lightModel = v; this.onAutoSave(); })
 
       Text('长文模型（LONG，智谱画布技能，可选）').fontSize(13).fontColor(this.scheme.textHi).width('100%')
@@ -133,6 +132,7 @@ export struct ModelConfigCard {
         .fontColor(this.scheme.textHi)
         .placeholderColor(this.scheme.textLow)
         .borderRadius(12)
+        .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorderSubtle })
         .onChange((v: string) => { this.longModel = v; this.onAutoSave(); })
     }
     .alignItems(HorizontalAlign.Start)
@@ -140,8 +140,16 @@ export struct ModelConfigCard {
     .borderRadius(ThemeTokens.R_CARD)
     .backgroundColor(this.scheme.glassBg)
     .backdropBlur(ThemeTokens.BLUR_CARD)
-    .border({ width: ThemeTokens.BORDER_W, color: this.scheme.glassBorder })
-    .shadow({ radius: 28, color: '#40000000', offsetY: 8 })
+    .border({
+      width: ThemeTokens.BORDER_W,
+      color: {
+        top: this.scheme.glassBorderTop,
+        left: this.scheme.glassBorder,
+        right: this.scheme.glassBorder,
+        bottom: this.scheme.glassBorderSubtle
+      }
+    })
+    .shadow({ radius: 22, color: '#1F000000', offsetY: 6 })
     .width('100%')
   }
 }

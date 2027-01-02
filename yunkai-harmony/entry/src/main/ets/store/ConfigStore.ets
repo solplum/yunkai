@@ -2,6 +2,17 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { AppConfig } from '../model/Types';
+import { SkinScheme, THEME_ID_DEFAULT } from '../theme/Schemes';
+import { MAX_CUSTOM_THEMES, parseCustomThemesList } from '../theme/ThemeSpec';
+import {
+  MOTION_SYSTEM,
+  THEME_SYSTEM,
+  applyReducedMotion,
+  applySkinTokens,
+  configIsDark,
+  effectiveDark,
+  sanitizeReduceMotion
+} from '../common/ThemeMode';
 import { decodeStoredSecret, HuksAesGcmSecretCipher, SecretCipher } from './SecretCipher';
 
 export const PREF_APP_CONFIG: string = 'appConfig';
@@ -82,7 +93,6 @@ export class ConfigStore {
 
   static async save(ctx: common.Context, cfg: AppConfig, cipher: SecretCipher = HuksAesGcmSecretCipher.instance): Promise<void> {
     return await ConfigStore.enqueue<void>(async (): Promise<void> => {
-      // Encrypt secrets BEFORE mutating any Preferences field so an encryption failure leaves prior config intact.
       const encApiKey = cfg.apiKey !== '' ? await cipher.encrypt(cfg.apiKey) : '';
       const encSearchKey = cfg.searchApiKey !== '' ? await cipher.encrypt(cfg.searchApiKey) : '';
       const encRelayToken = cfg.relayToken !== '' ? await cipher.encrypt(cfg.relayToken) : '';
@@ -125,35 +135,121 @@ export class ConfigStore {
 
   static getThemeModeSync(ctx: common.Context): string {
     const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: PREF_APP_CONFIG });
-    return p.getSync('themeMode', 'system') as string;
+    return p.getSync('themeMode', THEME_SYSTEM) as string;
   }
 
   static async setThemeMode(ctx: common.Context, mode: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-    await p.put('themeMode', mode);
-    await p.flush();
+    return await ConfigStore.enqueue<void>(async (): Promise<void> => {
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      await p.put('themeMode', mode);
+      await p.flush();
+    });
   }
 
-  static getSkinIdSync(ctx: common.Context): string {
+  static getActiveThemeIdSync(ctx: common.Context): string {
     const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: PREF_APP_CONFIG });
-    return p.getSync('skinId', 'clear') as string;
+    const raw: string = p.getSync('activeThemeId', THEME_ID_DEFAULT) as string;
+    return raw.trim() === '' ? THEME_ID_DEFAULT : raw.trim();
   }
 
-  static async setSkinId(ctx: common.Context, skinId: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-    await p.put('skinId', skinId);
-    await p.flush();
+  static async getActiveThemeId(ctx: common.Context): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      const raw: string = (await p.get('activeThemeId', THEME_ID_DEFAULT)) as string;
+      return raw.trim() === '' ? THEME_ID_DEFAULT : raw.trim();
+    });
   }
 
-  static async getWallpaper(ctx: common.Context): Promise<string> {
-    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-    return (await p.get('wallpaper', '')) as string;
+  static async setActiveThemeId(ctx: common.Context, themeId: string): Promise<void> {
+    return await ConfigStore.enqueue<void>(async (): Promise<void> => {
+      const clean: string = themeId.trim() === '' ? THEME_ID_DEFAULT : themeId.trim();
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      await p.put('activeThemeId', clean);
+      await p.flush();
+    });
   }
 
-  static async setWallpaper(ctx: common.Context, path: string): Promise<void> {
-    const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
-    await p.put('wallpaper', path);
-    await p.flush();
+  static getCustomThemesJsonSync(ctx: common.Context): string {
+    const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: PREF_APP_CONFIG });
+    return p.getSync('customThemesJson', '[]') as string;
+  }
+
+  static async getCustomThemesJson(ctx: common.Context): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      return (await p.get('customThemesJson', '[]')) as string;
+    });
+  }
+
+  static async setCustomThemesJson(ctx: common.Context, json: string): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const list = parseCustomThemesList(json);
+      const capped = list.length > MAX_CUSTOM_THEMES ? list.slice(list.length - MAX_CUSTOM_THEMES) : list;
+      const cleanJson: string = JSON.stringify(capped);
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      await p.put('customThemesJson', cleanJson);
+      const curActive: string = (await p.get('activeThemeId', THEME_ID_DEFAULT)) as string;
+      if (curActive !== THEME_ID_DEFAULT) {
+        let exists: boolean = false;
+        for (let i: number = 0; i < capped.length; i++) {
+          if (capped[i].id === curActive) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          await p.put('activeThemeId', THEME_ID_DEFAULT);
+        }
+      }
+      await p.flush();
+      return cleanJson;
+    });
+  }
+
+  static getReduceMotionSync(ctx: common.Context): string {
+    const p: preferences.Preferences = preferences.getPreferencesSync(ctx, { name: PREF_APP_CONFIG });
+    return sanitizeReduceMotion(p.getSync('reduceMotion', MOTION_SYSTEM) as string);
+  }
+
+  static async getReduceMotion(ctx: common.Context): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      return sanitizeReduceMotion((await p.get('reduceMotion', MOTION_SYSTEM)) as string);
+    });
+  }
+
+  static async setReduceMotion(ctx: common.Context, mode: string): Promise<string> {
+    return await ConfigStore.enqueue<string>(async (): Promise<string> => {
+      const clean: string = sanitizeReduceMotion(mode);
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      await p.put('reduceMotion', clean);
+      await p.flush();
+      return clean;
+    });
+  }
+
+  // Fresh cross-process appearance sync for :inputMethod ExtensionAbility.
+  // NEVER calls setColorMode; updates AppStorage scheme & reducedMotionActive directly.
+  static async syncAppearanceForExtensionFresh(ctx: common.ExtensionContext): Promise<SkinScheme> {
+    return await ConfigStore.enqueue<SkinScheme>(async (): Promise<SkinScheme> => {
+      try {
+        await preferences.removePreferencesFromCache(ctx, PREF_APP_CONFIG);
+      } catch (_e) {
+        // Ignore if not yet cached in extension process.
+      }
+      const p = await preferences.getPreferences(ctx, PREF_APP_CONFIG);
+      const themeMode: string = (await p.get('themeMode', THEME_SYSTEM)) as string;
+      const activeThemeId: string = ((await p.get('activeThemeId', THEME_ID_DEFAULT)) as string).trim();
+      const customThemesJson: string = (await p.get('customThemesJson', '[]')) as string;
+      const reduceMotion: string = sanitizeReduceMotion((await p.get('reduceMotion', MOTION_SYSTEM)) as string);
+      const isDark: boolean = themeMode === THEME_SYSTEM
+        ? configIsDark(ctx.config !== undefined ? ctx.config.colorMode : undefined)
+        : effectiveDark(ctx, themeMode);
+      AppStorage.setOrCreate('themeMode', themeMode);
+      AppStorage.setOrCreate('colorMode', isDark ? ColorMode.DARK : ColorMode.LIGHT);
+      applyReducedMotion(reduceMotion);
+      return applySkinTokens(activeThemeId === '' ? THEME_ID_DEFAULT : activeThemeId, isDark, customThemesJson);
+    });
   }
 
   static async getMemoryGear(ctx: common.Context): Promise<string> {
@@ -193,7 +289,6 @@ export class ConfigStore {
     });
   }
 
-  // Evicts in-process Preferences cache first so :inputMethod extension process reads latest disk value.
   static async getImeSecurityModeFresh(ctx: common.Context): Promise<string> {
     return await ConfigStore.enqueue<string>(async (): Promise<string> => {
       try {
