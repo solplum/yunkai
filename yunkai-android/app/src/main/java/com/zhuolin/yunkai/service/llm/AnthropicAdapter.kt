@@ -103,6 +103,16 @@ object AnthropicAdapter : ModelAdapter {
         while (true) {
             val payload = source.readSseData()
                 ?: throw IOException("流式响应中断（未收到结束标记，内容可能不完整）")
+            if (payload.contains("\"content_block_delta\"") && payload.contains("\"type\":\"text_delta\"") && !payload.contains("\"error\"")) {
+                val deltaIdx = payload.indexOf("\"delta\":")
+                if (deltaIdx >= 0) {
+                    val fastText = extractFastJsonString(payload, "\"text\":", deltaIdx + 8)
+                    if (fastText != null) {
+                        output.text(fastText)
+                        continue
+                    }
+                }
+            }
             val event = payload.jsonObjectOrNull() ?: continue
             when (event.string("type")) {
                 "content_block_start" -> {

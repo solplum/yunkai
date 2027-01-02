@@ -177,6 +177,16 @@ object GeminiAdapter : ModelAdapter {
                 sawFinishReason = true
                 break
             }
+            if (!payload.contains("\"functionCall\"") && !payload.contains("\"thought\"") &&
+                !payload.contains("\"finishReason\"") && !payload.contains("\"error\"") &&
+                payload.contains("\"parts\":[{\"text\":")
+            ) {
+                val fastText = extractFastJsonString(payload, "\"text\":")
+                if (fastText != null) {
+                    output.text(fastText)
+                    continue
+                }
+            }
             if (readParts(payload, output, calls)) {
                 sawFinishReason = true
             }

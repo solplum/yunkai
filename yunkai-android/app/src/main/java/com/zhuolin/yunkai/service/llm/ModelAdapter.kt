@@ -96,14 +96,110 @@ internal fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 internal fun JsonObject.array(key: String): List<JsonElement> = (this[key] as? JsonArray).orEmpty()
 internal fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-private val jsonNumber = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+// Zero-regex RFC 8259 JSON number validator.
+private fun isValidJsonNumber(s: String): Boolean {
+    val n = s.length
+    if (n == 0) return false
+    var i = 0
+    if (s[i] == '-') {
+        i++
+        if (i >= n) return false
+    }
+    if (s[i] == '0') {
+        i++
+    } else if (s[i] in '1'..'9') {
+        i++
+        while (i < n && s[i] in '0'..'9') i++
+    } else {
+        return false
+    }
+    if (i < n && s[i] == '.') {
+        i++
+        if (i >= n || s[i] !in '0'..'9') return false
+        while (i < n && s[i] in '0'..'9') i++
+    }
+    if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++
+        if (i < n && (s[i] == '+' || s[i] == '-')) i++
+        if (i >= n || s[i] !in '0'..'9') return false
+        while (i < n && s[i] in '0'..'9') i++
+    }
+    return i == n
+}
+
+// Fast JSON string value extractor for simple streaming text deltas (returns null on complex/escaped edge cases to fall back cleanly).
+internal fun extractFastJsonString(payload: String, fieldMarker: String, fromIndex: Int = 0): String? {
+    val idx = payload.indexOf(fieldMarker, fromIndex)
+    if (idx < 0) return null
+    var i = idx + fieldMarker.length
+    val n = payload.length
+    while (i < n && (payload[i] == ' ' || payload[i] == '\t' || payload[i] == '\r' || payload[i] == '\n')) i++
+    if (i >= n || payload[i] != '"') return null
+    i++
+    val start = i
+    var hasEscape = false
+    while (i < n) {
+        val c = payload[i]
+        if (c == '"') {
+            return if (!hasEscape) payload.substring(start, i) else unescapeJsonSlice(payload, start, i)
+        }
+        if (c == '\\') {
+            hasEscape = true
+            i += 2
+            continue
+        }
+        if (c < ' ') return null
+        i++
+    }
+    return null
+}
+
+private fun unescapeJsonSlice(s: String, start: Int, end: Int): String? {
+    val sb = StringBuilder(end - start)
+    var i = start
+    while (i < end) {
+        val c = s[i]
+        if (c != '\\') {
+            sb.append(c)
+            i++
+            continue
+        }
+        if (i + 1 >= end) return null
+        when (val esc = s[i + 1]) {
+            '"', '\\', '/' -> { sb.append(esc); i += 2 }
+            'b' -> { sb.append('\b'); i += 2 }
+            'f' -> { sb.append('\u000C'); i += 2 }
+            'n' -> { sb.append('\n'); i += 2 }
+            'r' -> { sb.append('\r'); i += 2 }
+            't' -> { sb.append('\t'); i += 2 }
+            'u' -> {
+                if (i + 6 > end) return null
+                var code = 0
+                for (k in 0 until 4) {
+                    val h = s[i + 2 + k]
+                    val v = when (h) {
+                        in '0'..'9' -> h - '0'
+                        in 'a'..'f' -> h - 'a' + 10
+                        in 'A'..'F' -> h - 'A' + 10
+                        else -> return null
+                    }
+                    code = (code shl 4) or v
+                }
+                sb.append(code.toChar())
+                i += 6
+            }
+            else -> return null
+        }
+    }
+    return sb.toString()
+}
 
 // The JSON tree reader can retain unquoted literals. Check those before sending arguments downstream.
 private fun JsonElement.hasValidLiterals(): Boolean = when (this) {
     JsonNull -> true
     is JsonObject -> values.all { it.hasValidLiterals() }
     is JsonArray -> all { it.hasValidLiterals() }
-    is JsonPrimitive -> isString || content == "true" || content == "false" || jsonNumber.matches(content)
+    is JsonPrimitive -> isString || content == "true" || content == "false" || isValidJsonNumber(content)
 }
 
 internal fun JsonElement?.jsonArguments(): String {
